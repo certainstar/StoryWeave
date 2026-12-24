@@ -7,6 +7,7 @@ use crate::models::EventParticipant;
 pub struct CharacterInput {
     pub name: Option<String>,
     pub aliases: Option<Vec<String>>,
+    pub birth_date: Option<String>,
     pub role: Option<String>,
     pub appearance: Option<String>,
     pub personality: Option<String>,
@@ -51,6 +52,7 @@ pub struct ChapterInput {
     pub status: Option<String>,
     pub summary: Option<String>,
     pub content: Option<String>,
+    pub story_date: Option<String>,
     pub character_ids: Option<Vec<String>>,
     pub event_ids: Option<Vec<String>>,
 }
@@ -62,6 +64,7 @@ pub struct SceneInput {
     pub title: Option<String>,
     pub summary: Option<String>,
     pub story_time: Option<String>,
+    pub story_date: Option<String>,
 }
 
 /// 笔记写入用的可选字段。

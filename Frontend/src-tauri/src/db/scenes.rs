@@ -4,7 +4,7 @@ use super::chapters::get_chapter;
 use super::guards::delete_row;
 use super::inputs::SceneInput;
 use super::maps::map_scene;
-use super::support::{blank_to_null, new_id, now, storage};
+use super::support::{blank_to_null, checked_date, new_id, now, storage};
 use crate::domain::{require_name, require_permutation};
 use crate::error::ApiError;
 use crate::models::Scene;
@@ -14,7 +14,7 @@ pub fn list_scenes(conn: &Connection, chapter_id: &str) -> Result<Vec<Scene>, Ap
     get_chapter(conn, chapter_id)?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, chapter_id, title, summary, story_time, sort_order, created_at, updated_at
+            "SELECT id, chapter_id, title, summary, story_time, sort_order, created_at, updated_at, story_date
              FROM scenes WHERE chapter_id = ?1 ORDER BY sort_order, title",
         )
         .map_err(storage)?;
@@ -38,8 +38,8 @@ pub fn create_scene(conn: &Connection, input: SceneInput) -> Result<Scene, ApiEr
     let stamp = now();
     let id = new_id();
     conn.execute(
-        "INSERT INTO scenes (id, chapter_id, title, summary, story_time, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        "INSERT INTO scenes (id, chapter_id, title, summary, story_time, sort_order, created_at, updated_at, story_date)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
         params![
             id,
             chapter_id,
@@ -47,7 +47,8 @@ pub fn create_scene(conn: &Connection, input: SceneInput) -> Result<Scene, ApiEr
             input.summary.unwrap_or_default(),
             blank_to_null(input.story_time),
             sort_order,
-            stamp
+            stamp,
+            checked_date(input.story_date, None)?
         ],
     )
     .map_err(storage)?;
@@ -61,14 +62,15 @@ pub fn update_scene(conn: &Connection, id: &str, input: SceneInput) -> Result<Sc
         None => current.title,
     };
     let summary = input.summary.unwrap_or(current.summary);
+    let story_date = checked_date(input.story_date, current.story_date)?;
     let story_time = match input.story_time {
         Some(value) => blank_to_null(Some(value)),
         None => current.story_time,
     };
     let changed = conn
         .execute(
-            "UPDATE scenes SET title = ?1, summary = ?2, story_time = ?3, updated_at = ?4 WHERE id = ?5",
-            params![title, summary, story_time, now(), id],
+            "UPDATE scenes SET title = ?1, summary = ?2, story_time = ?3, updated_at = ?4, story_date = ?5 WHERE id = ?6",
+            params![title, summary, story_time, now(), story_date, id],
         )
         .map_err(storage)?;
     if changed == 0 {
@@ -99,7 +101,7 @@ pub fn reorder_scenes(conn: &Connection, chapter_id: &str, ids: &[String]) -> Re
 
 fn get_scene(conn: &Connection, id: &str) -> Result<Scene, ApiError> {
     conn.query_row(
-        "SELECT id, chapter_id, title, summary, story_time, sort_order, created_at, updated_at FROM scenes WHERE id = ?1",
+        "SELECT id, chapter_id, title, summary, story_time, sort_order, created_at, updated_at, story_date FROM scenes WHERE id = ?1",
         [id],
         map_scene,
     )

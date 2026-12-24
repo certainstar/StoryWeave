@@ -3,6 +3,14 @@ identifier = "allow-storyweave"
 description = "允许墨织界面调用本机命令。"
 commands.allow = [
   "app_get_state",
+  "new_window",
+  "window_start",
+  "finish_close",
+  "system_recents",
+  "project_export",
+  "project_import_preview",
+  "project_import_confirm",
+  "project_import_cancel",
   "app_set_theme",
   "app_set_leave_draft",
   "app_dismiss_recovery",

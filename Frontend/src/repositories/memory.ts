@@ -1,4 +1,5 @@
 import { DEFAULT_VOCAB, mergeVocab } from "../domain/vocab"
+import { isStoryDate } from "../domain/storyDate"
 import {
   type Chapter,
   type Character,
@@ -17,6 +18,14 @@ import type { StoryRepository } from "./story"
 
 /** session存储键。 */
 const STORAGE_KEY = "storyweave.memory"
+
+function checkedDate(value?: string | null, current?: string | null) {
+  if (value === undefined) return current ?? null
+  const date = value?.trim()
+  if (!date) return null
+  if (!isStoryDate(date)) throw validation("INVALID_DATE", "请输入有效的 YYYY 或 YYYY-MM-DD 日期。")
+  return date
+}
 
 /** 快照内容。 */
 interface SnapshotBody {
@@ -209,13 +218,14 @@ export function createMemoryRepository(): StoryRepository {
     async characterList(projectId) {
       return project(projectId).characters
     },
-    async characterCreate(projectId, name) {
+    async characterCreate(projectId, name, birthDate) {
       const item = project(projectId)
       const stamp = now()
       const character: Character = {
         id: uid(),
         name: requireText(name),
         aliases: [],
+        birthDate: checkedDate(birthDate),
         role: "",
         appearance: "",
         personality: "",
@@ -235,7 +245,8 @@ export function createMemoryRepository(): StoryRepository {
       const index = item.characters.findIndex((entry) => entry.id === character.id)
       if (index < 0) throw notFound()
       oneOf(character.status, DEFAULT_VOCAB.characterStatus, "UNKNOWN_STATUS", "请选择一种人物状态～")
-      const next = { ...character, name: requireText(character.name), updatedAt: now() }
+      const birthDate = checkedDate(character.birthDate, item.characters[index].birthDate)
+      const next = { ...character, name: requireText(character.name), birthDate, updatedAt: now() }
       item.characters[index] = next
       touch(item)
       return next
@@ -415,7 +426,7 @@ export function createMemoryRepository(): StoryRepository {
     async chapterList(projectId) {
       return [...project(projectId).chapters].sort((a, b) => a.sortOrder - b.sortOrder)
     },
-    async chapterCreate(projectId, title) {
+    async chapterCreate(projectId, title, storyDate) {
       const item = project(projectId)
       const stamp = now()
       const chapter: Chapter = {
@@ -424,6 +435,7 @@ export function createMemoryRepository(): StoryRepository {
         status: "构思中",
         summary: "",
         content: "",
+        storyDate: checkedDate(storyDate),
         sortOrder: nextSort(item.chapters),
         characterIds: [],
         eventIds: [],
@@ -441,7 +453,8 @@ export function createMemoryRepository(): StoryRepository {
       oneOf(chapter.status, DEFAULT_VOCAB.chapterStatus, "UNKNOWN_STATUS", "请选择一种状态～")
       if (new Set(chapter.characterIds).size !== chapter.characterIds.length) throw validation("DUPLICATE_LINK", "人物已经在里面了~")
       if (new Set(chapter.eventIds).size !== chapter.eventIds.length) throw validation("DUPLICATE_LINK", "事件已经在里面了~")
-      const next = { ...chapter, title: requireText(chapter.title), updatedAt: now() }
+      const storyDate = checkedDate(chapter.storyDate, item.chapters[index].storyDate)
+      const next = { ...chapter, title: requireText(chapter.title), storyDate, updatedAt: now() }
       item.chapters[index] = next
       touch(item)
       return next
@@ -469,7 +482,7 @@ export function createMemoryRepository(): StoryRepository {
       if (!item.chapters.some((chapter) => chapter.id === chapterId)) throw notFound()
       return item.scenes.filter((scene) => scene.chapterId === chapterId).sort((a, b) => a.sortOrder - b.sortOrder)
     },
-    async sceneCreate(projectId, chapterId, title) {
+    async sceneCreate(projectId, chapterId, title, storyDate) {
       const item = project(projectId)
       if (!item.chapters.some((chapter) => chapter.id === chapterId)) throw notFound()
       const stamp = now()
@@ -479,6 +492,7 @@ export function createMemoryRepository(): StoryRepository {
         title: requireText(title),
         summary: "",
         storyTime: null,
+        storyDate: checkedDate(storyDate),
         sortOrder: nextSort(item.scenes.filter((entry) => entry.chapterId === chapterId)),
         createdAt: stamp,
         updatedAt: stamp,
@@ -491,7 +505,8 @@ export function createMemoryRepository(): StoryRepository {
       const item = project(projectId)
       const index = item.scenes.findIndex((entry) => entry.id === scene.id)
       if (index < 0) throw notFound()
-      const next = { ...scene, title: requireText(scene.title), storyTime: scene.storyTime?.trim() ? scene.storyTime : null, updatedAt: now() }
+      const storyDate = checkedDate(scene.storyDate, item.scenes[index].storyDate)
+      const next = { ...scene, title: requireText(scene.title), storyDate, storyTime: scene.storyTime?.trim() ? scene.storyTime : null, updatedAt: now() }
       item.scenes[index] = next
       touch(item)
       return next

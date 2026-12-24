@@ -16,7 +16,7 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<ProjectSummary>, ApiError>
     let mut stmt = conn
         .prepare(
             "SELECT id, name, description, path, updated_at, last_opened_at
-             FROM projects ORDER BY last_opened_at DESC",
+             FROM projects ORDER BY julianday(last_opened_at) DESC, rowid DESC",
         )
         .map_err(storage)?;
     let rows = stmt.query_map([], map_project).map_err(storage)?;
@@ -103,7 +103,7 @@ pub fn update_project(
 /// 把项目标成刚刚打开。
 pub fn mark_opened(app: &Connection, id: &str) -> Result<ProjectSummary, ApiError> {
     let mut summary = get_project(app, id)?;
-    summary.last_opened_at = now();
+    summary.last_opened_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     upsert_project(app, &summary)?;
     Ok(summary)
 }

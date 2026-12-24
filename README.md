@@ -6,8 +6,8 @@
 
 <p align="center">
   <strong>墨织</strong><br>
-  开源、单机的小说构思与创作软件。当前是桌面版。<br>
-  把人物、关系、事件、时间线与章节脉络编织在一起。
+  给长篇小说作者的开源桌面工作台。<br>
+  离线写正文，随手查人物，按故事时间与章节顺序梳理剧情。
 </p>
 
 <p align="center">
@@ -20,191 +20,117 @@
 </p>
 
 <p align="center">
-  <a href="#原型">原型</a> ·
-  <a href="#下载">下载</a> ·
-  <a href="Docs/PRD.md">产品需求</a> ·
-  <a href="Docs/OKR.md">OKR</a> ·
-  <a href="Docs/Planning.md">技术规划</a> ·
+  <a href="#下载">下载安装</a> ·
+  <a href="#第一次使用">第一次使用</a> ·
+  <a href="Docs/Editor.md">写作指南</a> ·
+  <a href="#保存备份与换机">保存与换机</a> ·
+  <a href="#开发">本地开发</a> ·
+  <a href="Docs/OKR.md">验收进度</a> ·
   <a href="Docs/Privacy.md">隐私</a> ·
   <a href="Changelog/CHANGELOG.md">变更记录</a>
 </p>
 
-StoryWeave 帮助作者在正式写作前后整理创意：建立人物档案，画出人物关系，排列故事线和故事内时间，并把这些对象连回章节正文。项目留在作者自己的电脑上。软件不建立账号，也不保存用户信息。打开项目不需要网络。
+**0.1.0 桌面预览** · 无需账号，作品保存在本机。你可以同时打开几本书，在正文里查看人物此时的年龄，也可以从时间线查到一件往事第一次在哪一章被讲出来。
 
-作者若要多台设备互通，可以导入项目文件、连接自己的远端仓库，或自行配置。这些通路可以接到插件槽上。移动端留到桌面版之后再评估。
+当前提供 macOS、Windows 和 Linux 的构建配置。安装包是否可下载、哪些系统已经实测，请看[下载](#下载)和[验收记录](Docs/OKR.md)。重要手稿请另存一份异机备份。
 
-桌面应用在本仓库里开发。安装包会发到 [Releases](https://github.com/certainstar/StoryWeave/releases)。当前还没有公开发布的安装包。
+## 第一次使用
 
-## 原型
+1. **打开示例。** 首页选「写入示例《北境剑录》」，也可以直接新建自己的项目。桌面版示例会保存到本机；若已有同名项目，会打开已有项目。
+2. **试写一章。** 进入「06 章节」，左键点「雪线」。把鼠标移到「林默」的下划线上，查看他在这一章的年龄。点「固定」留在正文旁，点「查看档案」在侧栏编辑人物。
+3. **查一段倒叙。** 右键点「旧约」查看关联事件，不会切走正在写的「雪线」。进入「05 时间线」，对照「边镇夜袭」与「林默南下」的故事顺序和首次叙述章节。
+4. **通读全书。** 进入「08 翻阅」按章节顺序翻页，使用目录跳章或给当前页加书签。
 
-<p align="center">
-  <img src="Docs/assets/overview.png" alt="墨织原型的项目概览，宣纸主题" width="920">
-</p>
+不在输入框或编辑器内时，按 `Alt+1` 至 `Alt+8` 切换工作区。顶栏齿轮打开设置，可查看快捷键及更换主题。桌面窗口最小尺寸为 960 × 640。
 
-<p align="center">
-  <img src="Docs/assets/graph.png" alt="墨织原型的人物关系图，曲线连接" width="920">
-</p>
+## 功能
 
-<p align="center">
-  <img src="Docs/assets/graph-ink.png" alt="同一张关系图切换到夜墨主题" width="920">
-</p>
+### 写作与改稿
 
-克隆仓库后，用浏览器打开原型：
+「06 章节」使用单栏纯文本编辑器，可切换全屏。旧稿不做转换，`#`、`**` 等格式标记在正文里就是普通文字。独立的「08 翻阅」仍兼容旧稿的 Markdown 排版。写作工具栏提供三个入口：
+
+- **插入**：搜索姓名、别名或本章场景标题，点击结果即可插入，也可用 `↑` / `↓` 选择、回车确认。只写入文字，不自动修改关联。
+- **改稿**：查找本章、逐个或全部替换、检查相邻段落中的重复词。可限定选区查重、忽略词语，整批替换只需一次撤销。
+- **写作设置**：调整字号、行距、栏宽，开关段首两字视觉缩进、中文标点配对、打字机滚动和人物辅助。视觉缩进不会给原文添加空格。
+
+正文中按 `⌘F` / `Ctrl+F` 查找，`⌘⇧F` / `Ctrl+Shift+F` 替换。`Esc` 先关闭当前浮层，再退出全屏。光标、选区和滚动位置按项目和章节在本机记忆。详见[写作指南](Docs/Editor.md)。
+
+### 人物、剧情与资料
+
+- **人物与关系图**：记录别名、身份、性格、目标和生辰。创建有向或无向关系，按关系类型筛选，拖动节点并保存布局。人物状态、关系类型等支持项目自定义词条。
+- **人物提示**：只匹配本书姓名和别名。生辰、章节和场景日期支持 `YYYY` 或 `YYYY-MM-DD`。年龄默认按章节日期计算，也可指定本章场景；只填年份时可能显示范围，缺少日期不猜测。
+- **故事线与时间线**：同一事件可以属于多条故事线，各自排序。时间线按作者指定的故事顺序排列，支持「承安三年冬」等自由纪年；首次叙述章节来自显式事件关联。
+- **笔记与全局搜索**：用标签整理设定和灵感。顶栏在当前项目内查找人物、事件、故事线、章节和笔记。
+
+### 多窗口与工作区
+
+用「项目 → 新建窗口」或 `⌘⇧N` / `Ctrl+Shift+N` 同时打开不同作品。重复打开同一本书会聚焦已有窗口，同名项目以 ID 区分。首页和「项目 → 最近项目」可快速返回作品。
+
+macOS Dock 和 Windows 任务栏可显示近期书名，可在「设置 → 项目数据」关闭。支持桌面快捷操作的 Linux 启动器提供「新建窗口」和「最近项目」。工作区卡片可用右键或 `Shift+F10` 打开对应操作。主题可选宣纸、夜墨、四君子、山海和龙凤。
+
+## 保存、备份与换机
+
+**自动保存写回当前项目，快照用于回退，JSON 用于迁移。** 三者用途不同：
+
+1. 编辑停顿约 800 毫秒后写入本机 SQLite。顶栏保留上次成功时间，空心点表示待保存，实心点表示写入中。失败时请先重试，必要时另存未保存的文字。
+2. 大改前到「设置 → 快照 → 做一份快照」。每个项目保留最近 10 份。恢复会替换当前内容；若要保留恢复前的版本，请先导出 JSON。删除项目会一并删除本机项目库和快照。
+3. 换机时在「设置 → 项目数据 → 导出 JSON 项目包」选择新文件名。将文件复制到目标电脑，在首页选「导入 JSON 项目包」，核对预览后选「导入为新项目」。不会覆盖或合并原书，两份作品之后互不联动。
+
+项目包上限 **64 MiB**，包含正文、档案、关联、布局和项目词表，不含快照或本机偏好。项目包是明文，请妥善保管。当前没有云同步、远端仓库接入、独立 Markdown 文件导入导出、可安装插件、模型调用或移动端。后续方向见[技术规划](Docs/Planning.md)。
+
+## 下载
+
+正式发布请查看 [GitHub Releases](https://github.com/certainstar/StoryWeave/releases)。如需试用开发构建，登录 GitHub，进入 [Actions 构建记录](https://github.com/certainstar/StoryWeave/actions/workflows/build.yml)，选择对应提交的成功运行，在 **Artifacts** 中下载匹配系统和架构的 `storyweave-目标平台-包型`。产物保留 7 天，不自动发布到 Releases。没有可用产物时可[从源码运行](#开发)。
+
+解压下载的归档后，在安装包所在目录检查 `SHA256SUMS`。macOS 运行 `shasum -a 256 -c SHA256SUMS`，Linux 用 `sha256sum -c SHA256SUMS`，Windows PowerShell 用 `Get-FileHash .\安装包文件名 -Algorithm SHA256` 比对。校验和用于检查下载完整性，不证明发布者身份。
+
+- **macOS**：Apple Silicon 选 `aarch64-apple-darwin`，Intel 选 `x86_64-apple-darwin`。挂载 DMG 后把应用拖到“应用程序”。使用 [ad-hoc 临时签名](https://v2.tauri.app/distribute/sign/macos/)，未经 Apple 公证，Gatekeeper 可能阻止打开。仅在已核实来源且系统允许时按系统提示确认。
+- **Windows x64**：NSIS `.exe`、WiX `.msi` 二选一，内置 WebView2 离线安装器。未使用付费代码签名，可能看到 SmartScreen 提示；Smart App Control 或组织策略可能拒绝运行。详见 [Windows 签名限制](https://v2.tauri.app/distribute/sign/windows/)。
+- **Linux x64**：以 Ubuntu 22.04 构建。兼容 Debian 系发行版可在下载目录使用 `sudo apt install ./文件名.deb` 安装，系统依赖未装齐时可能需要网络。AppImage 需要先赋予执行权限，可能需要 FUSE 2；未集成到启动器时使用应用内菜单。旧版 glibc 或缺少 WebKitGTK 4.1 的环境不保证可用，见 [AppImage 限制](https://v2.tauri.app/distribute/appimage/)。
+
+如系统策略禁止安装，请停止操作，不要关闭安全保护。构建产物检查不等于异机安装通过，实际结果见 [验收记录](Docs/OKR.md)。
+
+## 开发
+
+桌面端使用 Tauri 2、Rust 和 SQLite；界面使用 Vue 3、TypeScript、Pinia、Vue Flow 和 CodeMirror 6。按 [Tauri 环境准备](https://v2.tauri.app/start/prerequisites/) 安装系统依赖和 stable Rust。与 CI 对齐可用 Node.js 24、pnpm 10.18.0。
 
 ```bash
 git clone https://github.com/certainstar/StoryWeave.git
 cd StoryWeave
-open Prototype/index.html
-```
-
-Windows 可以直接双击 `Prototype/index.html`。
-
-顶栏可以在 **宣纸** 和 **夜墨** 之间切换。选择会留在这台浏览器里。原型里的「北境剑录」是示例项目，修改只留在当前页面；刷新后会回到初始数据。顶栏的「导出 JSON」会下载这份会话，文件格式标记为 `storyweave.prototype`。
-
-窗口窄于 960px 时，页面会提示拉宽。墨织按桌面工作台设计。
-
-## 功能
-
-第一版要让一位作者离线完成一部长篇的构思和资料整理。
-
-| 模块 | 能做的事 |
-| --- | --- |
-| 项目 | 新建、打开、重命名、关闭，以及最近项目 |
-| 人物 | 档案、别名、状态，以及这个人的关系、事件和章节 |
-| 关系图 | 拖动节点、建立有向或无向关系、按类型筛选、保存布局 |
-| 故事线 | 主线、支线、人物线和感情线，并调整事件顺序 |
-| 时间线 | 按故事内时间排列，同时标出它在哪一章被讲到 |
-| 章节 | Markdown 原文、预览、场景、出场人物和相关事件 |
-| 笔记 | 尚未写成正式设定的灵感和世界观 |
-| 搜索 | 查找人物、事件、故事线、章节和笔记 |
-| 外观 | 宣纸与夜墨两套主题，选择记在本机 |
-| 数据 | 自动保存、快照、恢复、导出和导入 |
-
-关系图上的坐标单独保存，不写进人物档案。删除人物时会同时移除他的关系；章节和事件保留，只解除关联。
-
-第一版不包含墨织自己的账号、托管同步、移动端界面、出版排版和模型自动改写。插件槽留作扩展点，不安装插件也能写作。模型辅助排在 MVP 之后，而且必须先给出候选、经作者确认再写入。
-
-完整验收标准见 [产品需求文档](Docs/PRD.md)。
-
-## 路线图
-
-| 阶段 | 目标 |
-| --- | --- |
-| M0 | 验证桌面窗口、SQLite 和关系图能一起工作 |
-| M1 | 可离线使用的 MVP：人物、关系、故事线、时间线、章节、搜索、备份、主题 |
-| M2 | 可选的模型提取。关闭模型后，其余功能仍可用 |
-| M3 | 一致性提示、伏笔状态、大图筛选、安装包发布 |
-| M4 | 插件槽、作者自己的远端仓库鉴权、模板和自定义字段 |
-| 之后 | 评估移动端。沿用同一套项目文件 |
-
-实现顺序和风险见 [技术规划](Docs/Planning.md)。
-
-## 技术栈
-
-| 层次 | 选型 |
-| --- | --- |
-| 桌面容器 | Tauri 2 |
-| 本地能力 | Rust：SQLite、文件、窗口 |
-| 界面 | Vue 3、TypeScript、Vite、Pinia |
-| 关系图 | Vue Flow |
-| 正文 | CodeMirror 6，Markdown 原文与预览 |
-| 数据 | 一份 SQLite。正文先存在库里，再导出为 Markdown / JSON |
-| 测试与 CI | Vitest、Rust 测试、GitHub Actions |
-
-本地数据库、文件和窗口由 Tauri 进程里的 Rust 命令完成。已定选型见 [TechStack.md](Docs/TechStack.md)，命令、表和错误码见 [API.md](Docs/API.md)、[DataModel.md](Docs/DataModel.md)、[Errors.md](Docs/Errors.md)。写作顺序见 [OKR.md](Docs/OKR.md)。
-
-## 仓库结构
-
-```text
-StoryWeave/
-├── Docs/
-│   ├── PRD.md                 # 产品需求
-│   ├── OKR.md                 # 本阶段目标与写作顺序
-│   ├── Planning.md            # 技术规划
-│   ├── TechStack.md           # 已定技术选型
-│   ├── API.md                 # 本机命令
-│   ├── DataModel.md           # 项目库表结构
-│   ├── Errors.md              # 错误码
-│   ├── Privacy.md             # 隐私
-│   └── assets/                # 图标与原型截图
-├── Prototype/                 # 可交互原型
-├── Frontend/                  # 桌面应用（Vue + Tauri + Rust，见下）
-├── .github/workflows/         # macOS、Windows、Linux 构建
-├── Changelog/
-│   └── CHANGELOG.md
-├── CONTRIBUTING.md
-├── CODE_OF_CONDUCT.md
-├── SECURITY.md
-├── LICENSE
-└── README.md
-```
-
-根目录只放文档、原型和开源说明。桌面应用都在 `Frontend/`：
-
-```text
-Frontend/
-├── src/                   # Vue 界面
-├── public/
-├── src-tauri/             # Rust 命令与 SQLite
-├── package.json           # pnpm dev / pnpm build
-├── pnpm-lock.yaml
-└── rust-toolchain.toml
-```
-
-## 下载
-
-安装包会发布在 [GitHub Releases](https://github.com/certainstar/StoryWeave/releases)。
-
-当前发布桌面版。移动端以后再评估。
-
-| 平台 | 计划 |
-| --- | --- |
-| macOS | 随 MVP 提供，并做真实安装验证 |
-| Windows | 随 MVP 提供，并做真实安装验证 |
-| Linux | 随贡献完善 |
-
-在安装包发布之前，可以在本机启动桌面窗口，或用浏览器打开上面的原型。
-
-## 开发
-
-需要 Node.js、pnpm，以及 stable Rust：
-
-```bash
 cd Frontend
-pnpm install
+pnpm install --frozen-lockfile
+pnpm test
+pnpm build:web
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 pnpm dev          # 启动 Tauri 桌面窗口
 ```
 
-只看界面、不启动窗口时：
+只看界面时，安装前端依赖后在 `Frontend/` 运行：
 
 ```bash
-cd Frontend
 pnpm dev:web
 ```
 
-浏览器里的开发服务器使用内存仓库，刷新后数据留在这台浏览器。桌面窗口里的数据写入本机 SQLite。
+浏览器开发版使用内存仓库和浏览器本地存储，不与桌面 SQLite 共享数据，不能验证原生窗口、项目包或安装体验。
 
-打当前系统的安装包：
+在 `Frontend/` 打当前系统的安装包：
 
 ```bash
-cd Frontend
 pnpm build
 ```
 
-macOS、Windows 和 Linux 由 [`.github/workflows/build.yml`](.github/workflows/build.yml) 同一套矩阵构建。本机先确认当前系统能编过并启动。
+macOS、Windows 和 Linux 由 [`.github/workflows/build.yml`](.github/workflows/build.yml) 统一构建。`master`、`M0-branch` 推送、目标为 `master` 的 PR 及手动触发均在配置范围内。先运行 actionlint，再按平台测试、编译和检查每种安装包。使用与 CI 相同的显式 `--target` 构建后，可在 `Frontend/` 运行 `python3.13 ../.github/scripts/verify-bundles.py aarch64-apple-darwin dmg` 验证 Apple Silicon 包；输出位于 `artifacts/dmg/`。
 
-参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+## 文档与源码
 
-## 数据与隐私
+- 作者：[写作与改稿](Docs/Editor.md) · [本地数据与隐私](Docs/Privacy.md) · [变更记录](Changelog/CHANGELOG.md)
+- 产品：[产品需求](Docs/PRD.md) · [验收进度](Docs/OKR.md) · [技术规划](Docs/Planning.md)
+- 开发：[技术栈](Docs/TechStack.md) · [本机命令](Docs/API.md) · [数据模型](Docs/DataModel.md) · [错误处理](Docs/Errors.md)
+- 实现：[Vue 工作台](Frontend/src/) · [Tauri 与 Rust](Frontend/src-tauri/) · [构建工作流](.github/workflows/build.yml)
 
-- 单机使用。不保存用户账号或个人资料，项目留在本机。
-- 打开和编辑不需要网络。默认不上传正文，也不采集遥测。
-- 多端互通由作者导入文件、连接自己的远端仓库，或通过插件槽自行配置。凭据不进入墨织的用户库。
-- 日志不记录密钥，也不记录正文全文。
-- 模型调用不进入 MVP。以后若接入远程模型，发送前会说明哪些文本会离开本机。
-- 原型不会把示例项目写入磁盘。主题选择只留在浏览器本地。
+## 原型
 
-细节见 [Privacy.md](Docs/Privacy.md)。
+[早期可交互原型](Prototype/index.html)仅供回顾设计，可在本地浏览器打开。原型示例修改会随刷新重置，`storyweave.prototype` 导出文件不能导入桌面版。历史截图：[概览](Docs/assets/overview.png) · [关系图](Docs/assets/graph.png) · [夜墨关系图](Docs/assets/graph-ink.png)。
 
 ## 参与贡献
 

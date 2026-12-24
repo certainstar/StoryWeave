@@ -1,7 +1,7 @@
 import { defineStore } from "pinia"
-import { computed, ref } from "vue"
+import { computed, ref, watch } from "vue"
 import { useRouter } from "vue-router"
-import { dedupeRecentByName } from "../domain/projects"
+import { createSaveQueue } from "./saveQueue"
 import { migrateThemeId, THEME_IDS, THEME_LABEL } from "../domain/themes"
 import { mergeVocab } from "../domain/vocab"
 import type {
@@ -33,7 +33,12 @@ export type Selection =
   | null
 
 const SAVE_DELAY = 800
+const SLOW_WRITE_DELAY = 400
 const THEMES = THEME_IDS
+
+function emptyLayout(): GraphLayout {
+  return { viewport: { x: 0, y: 0, zoom: 1 }, nodes: {}, updatedAt: "" }
+}
 
 /**
  * 工作台状态。页面只通过这里读写，不直接调用命令。
@@ -68,15 +73,7 @@ export const useWorkspace = defineStore("workspace", () => {
   /** 笔记列表。 */
   const notes = ref<Note[]>([])
   /** 布局。 */
-  const layout = ref<GraphLayout>({
-    viewport: { 
-      x: 0, // 横轴偏移。
-      y: 0, // 纵轴偏移。
-      zoom: 1, // 缩放比例。
-    },
-    nodes: {}, // 节点地图。
-    updatedAt: "",
-  })
+  const layout = ref<GraphLayout>(emptyLayout())
   /** 插件列表。 */
   const plugins = ref<PluginInfo[]>([])
   /** 快照列表。 */
@@ -90,7 +87,9 @@ export const useWorkspace = defineStore("workspace", () => {
   /** 确认删除。 */
   const confirm = ref<{ kind: string; id: string; message: string } | null>(null)
   /** 保存状态。 */
-  const savePhase = ref<"idle" | "pending" | "saved" | "error">("idle")
+  const savePhase = ref<"idle" | "queued" | "writing" | "saved" | "error">("idle")
+  const slowSave = ref(false)
+  const canRetrySave = ref(false)
   /** 保存时间。 */
   const savedAt = ref("")
   /** 提示。 */
@@ -109,27 +108,51 @@ export const useWorkspace = defineStore("workspace", () => {
   const vocab = ref<Vocab>({ ...DEFAULT_VOCAB })
   /** 离开页面时的草稿策略。 */
   const leaveDraft = ref<LeaveDraft>("autosave")
-  /** 正在从仓库灌入数据，此间不触发自动保存。 */
-  const hydrating = ref(false)
+  const dirtyNodes = new Set<string>()
+  const saves = createSaveQueue(SAVE_DELAY, () => {
+    const failure = saves.failure
+    canRetrySave.value = !!failure
+    if (failure) fail(failure.error)
+    else if (saves.pending) {
+      savePhase.value = saves.writing ? "writing" : "queued"
+      notice.value = ""
+    } else markSaved()
+  })
+  const queue = saves.schedule
 
-  /** 定时器列表。 */
-  const timers = new Map<string, number>()
-  /** 待执行的保存任务。 */
-  const tasks = new Map<string, () => Promise<void>>()
-  /** 正在保存的对象列表。 */
-  const pending = new Set<string>()
+  // 防抖等待不计入慢写；在途追加编辑也不重置计时。
+  watch(savePhase, (phase, _, onCleanup) => {
+    if (phase !== "writing") return
+    const timer = setTimeout(() => { slowSave.value = true }, SLOW_WRITE_DELAY)
+    onCleanup(() => {
+      clearTimeout(timer)
+      slowSave.value = false
+    })
+  }, { flush: "sync" })
 
   /** 保存状态标签。 */
   const statusLabel = computed(() => {
-    if (savePhase.value === "pending") return "正在保存～"
+    if (savePhase.value === "queued") return "有改动待保存"
+    if (savePhase.value === "writing") return "正在写入"
     if (savePhase.value === "error") return notice.value || "刚才这次没有保存。可以重试～"
     if (savePhase.value === "saved" && savedAt.value) return `已保存 ${savedAt.value}`
     if (project.value) return "已就绪～"
     return "尚未改动～"
   })
 
-  /** 最近项目，同名只显示一条。 */
-  const recentDisplay = computed(() => dedupeRecentByName(recent.value))
+  /** 同名项目可以共存；同一 ID 只展示最近一次打开的记录。 */
+  const recentDisplay = computed(() => {
+    const byId = new Map<string, ProjectSummary>()
+    for (const item of recent.value) {
+      const previous = byId.get(item.id)
+      if (!previous || item.lastOpenedAt > previous.lastOpenedAt) byId.set(item.id, item)
+    }
+    return [...byId.values()].sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt))
+  })
+
+  async function refreshRecent() {
+    recent.value = await repo.projectList()
+  }
 
   /** 当前项目的 ID。 */
   const projectId = () => {
@@ -181,122 +204,46 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   function fail(error: unknown) {
+    // 其他操作（例如切换主题）的报错不能替换可重试任务的错误。
+    if (saves.failure) error = saves.failure.error
     savePhase.value = "error"
-    notice.value = error instanceof ApiError ? error.message : "刚才这次没有保存。可以重试～"
+    notice.value = error instanceof Error ? error.message : "刚才这次没有保存。可以重试～"
   }
 
-  /** 保存成功。 */
-  function succeed() {
-    if (pending.size === 0) {
-      savePhase.value = "saved"
-      savedAt.value = new Date().toLocaleTimeString("zh-CN", { hour12: false })
-      notice.value = ""
+  function flushPending(): Promise<boolean> {
+    return saves.flush()
+  }
+
+  function confirmDiscardRelation() {
+    return !draft.value || window.confirm("新关系尚未提交。确定放弃这份关系草稿吗？")
+  }
+
+  /** 项目切换、恢复和关闭不能交错，否则较早的读取可能最后覆盖工作台。 */
+  let transition = Promise.resolve()
+  function serializeProjectChange(action: () => Promise<boolean>): Promise<boolean> {
+    const result = transition.then(action)
+    transition = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  /** 页内的“忽略”只跳过等待，不撤销后台保存或丢掉失败任务。 */
+  async function guardLeave(): Promise<boolean> {
+    if (saves.pending && leaveDraft.value !== "ignore") {
+      if (leaveDraft.value === "prompt" && !window.confirm("还有未保存的改动。保存并离开这一页吗？")) return false
+      if (!(await flushPending())) return false
     }
-  }
-
-  /**
-   * 把一次写入推迟约 0.8 秒。同一对象的新修改会取消上一次。
-   *
-   * @param key 这次修改的对象。
-   * @param task 真正发给仓库的函数。失败时抛出 `ApiError`。
-   * 
-   * @returns 无返回值。
-  */
-  function queue(key: string, task: () => Promise<void>) {
-    if (hydrating.value) return
-    tasks.set(key, task)
-    pending.add(key)
-    savePhase.value = "pending"
-    /** 之前的定时器。 */
-    const previous = timers.get(key)
-    if (previous) window.clearTimeout(previous)
-    // 设置新的定时器，延迟 SAVE_DELAY 毫秒后执行。
-    timers.set(
-      key,
-      window.setTimeout(() => {
-        timers.delete(key)
-        void task()
-          .then(() => {
-            pending.delete(key)
-            succeed()
-          })
-          .catch((error: unknown) => {
-            pending.delete(key)
-            fail(error)
-          })
-      }, SAVE_DELAY),
-    )
-  }
-
-  /** 取消保存。 
-   * 
-   * @param key 这次修改的对象。
-   * 
-   * @returns 无返回值。
-  */
-  function cancel(key: string) {
-    /** 之前的定时器。 */
-    const timer = timers.get(key)
-    if (timer) window.clearTimeout(timer)
-    timers.delete(key)
-    pending.delete(key)
-    tasks.delete(key)
-  }
-
-  /** 取消全部待保存任务。 */
-  function cancelAllPending() {
-    for (const key of [...timers.keys()]) cancel(key)
-    savePhase.value = "idle"
-    notice.value = ""
-  }
-
-  /** 是否还有未落盘的改动。 */
-  function hasDraft() {
-    return pending.size > 0 || draft.value !== null
-  }
-
-  /** 立刻执行全部待保存任务。 */
-  async function flushPending() {
-    const keys = [...pending]
-    for (const key of keys) {
-      const timer = timers.get(key)
-      if (timer) window.clearTimeout(timer)
-      timers.delete(key)
-    }
-    await Promise.all(
-      keys.map(async (key) => {
-        const task = tasks.get(key)
-        if (!task) return
-        try {
-          await task()
-          pending.delete(key)
-          tasks.delete(key)
-        } catch (error) {
-          pending.delete(key)
-          tasks.delete(key)
-          fail(error)
-        }
-      }),
-    )
-    succeed()
-  }
-
-  /** 切换页面前按策略处理草稿。 */
-  async function guardLeave() {
-    if (!hasDraft()) return true
-    if (leaveDraft.value === "ignore") {
-      cancelAllPending()
-      draft.value = null
-      return true
-    }
-    if (leaveDraft.value === "prompt") {
-      if (!window.confirm("还有未保存的改动。要离开这一页吗？")) return false
-      cancelAllPending()
-      draft.value = null
-      return true
-    }
-    await flushPending()
+    if (!confirmDiscardRelation()) return false
+    draft.value = null
     return true
+  }
+
+  /** 关窗不受页内策略影响。项目连接由窗口销毁流程释放。 */
+  function prepareClose(): Promise<boolean> {
+    return serializeProjectChange(async () => {
+      if (!(await flushPending()) || !confirmDiscardRelation()) return false
+      draft.value = null
+      return true
+    })
   }
 
   /** 保存离开策略。 */
@@ -308,9 +255,6 @@ export const useWorkspace = defineStore("workspace", () => {
   /** 启动，给部分状态赋值。 */
   async function boot() {
     const state = await repo.appGetState()
-    cancelAllPending()
-    savePhase.value = "idle"
-    notice.value = ""
     applyTheme(state.theme)
     recent.value = state.recent
     recovery.value = state.recovery
@@ -325,24 +269,39 @@ export const useWorkspace = defineStore("workspace", () => {
     if (current.projectId && current.snapshotAt) {
       await repo.appDismissRecovery(current.projectId, current.snapshotAt)
     }
-    recovery.value = { needed: false }
+    recovery.value = (await repo.appGetState()).recovery
   }
 
   /** 恢复上次未保存的。 */
   async function restoreRecovery() {
     const current = recovery.value
-    if (!current.projectId || !current.snapshotAt) return
-    const summary = await repo.backupRestore(current.projectId, current.snapshotAt)
-    recovery.value = { needed: false }
-    recent.value = await repo.projectList()
-    await openProject(summary.id)
+    const { projectId: id, snapshotAt } = current
+    if (!id || !snapshotAt) return
+    const restored = await replaceProject(async () => {
+      await repo.backupRestore(id, snapshotAt)
+      recovery.value = (await repo.appGetState()).recovery
+      await refreshRecent()
+      return requestOpen(id)
+    })
+    if (restored) await router.push({ name: "overview", params: { id } })
   }
 
   /** 创建项目。 */
   async function createProject(name: string, description: string) {
-    const summary = await repo.projectCreate(name, description)
-    recent.value = await repo.projectList()
-    await openProject(summary.id)
+    return createAndOpen(name, description)
+  }
+
+  async function createAndOpen(name: string, description: string, initialize?: (id: string) => Promise<void>) {
+    const opened = await replaceProject(async () => {
+      const { id } = await repo.projectCreate(name, description)
+      const summary = await requestOpen(id)
+      if (summary && initialize) await initialize(id)
+      await refreshRecent()
+      return summary
+    })
+    if (!opened || !project.value) return
+    const summary = project.value
+    await router.push({ name: "overview", params: { id: summary.id } })
     return summary
   }
 
@@ -369,81 +328,133 @@ export const useWorkspace = defineStore("workspace", () => {
     }
   }
 
-  /** 重新加载项目。 */
-  async function reload() {
-    const id = projectId()
-    hydrating.value = true
-    try {
-      const [
-        nextCharacters,
-        nextRelations,
-        nextEvents,
-        nextArcs,
-        nextChapters,
-        nextNotes,
-        nextLayout,
-        nextSnapshots,
-        nextVocab,
-      ] = await Promise.all([
-        repo.characterList(id),
-        repo.relationList(id),
-        repo.eventList(id),
-        repo.arcList(id),
-        repo.chapterList(id),
-        repo.noteList(id),
-        repo.graphLayoutGet(id),
-        repo.backupList(id),
-        repo.vocabListForProject(id),
-      ])
-      characters.value = nextCharacters
-      relations.value = nextRelations
-      events.value = nextEvents
-      arcs.value = nextArcs
-      chapters.value = nextChapters
-      notes.value = nextNotes
-      layout.value = nextLayout
-      snapshots.value = nextSnapshots
-      const groups = await Promise.all(nextChapters.map((chapter) => repo.sceneList(id, chapter.id)))
-      scenes.value = groups.flat()
-      vocab.value = mergeVocab(nextVocab)
-      const opened = await repo.projectOpen(id)
-      project.value = opened
-    } finally {
-      hydrating.value = false
-      savePhase.value = "idle"
-      notice.value = ""
-    }
-  }
-
-  /** 加载项目。 
-   * 
-   * @param id 项目 ID。
-   * 
-   * @returns 无返回值。
-  */
-  async function loadProject(id: string) {
-    if (project.value?.id === id && characters.value.length) return
-    cancelAllPending()
-    savePhase.value = "idle"
-    notice.value = ""
-    const summary = await repo.projectOpen(id)
-    project.value = summary
+  function resetProjectUi() {
     selection.value = null
     draft.value = null
     confirm.value = null
+    characterFilter.value = ""
+    statusFilter.value = "全部"
+    hiddenTypes.value = []
+    searchHits.value = []
+    searchOpen.value = false
+    savePhase.value = "idle"
     savedAt.value = ""
-    await reload()
+    notice.value = ""
+    dirtyNodes.clear()
   }
 
-  /** 打开项目。 
-   * 
-   * @param id 项目 ID。
-   * 
-   * @returns 无返回值。
-  */
-  async function openProject(id: string) {
-    await loadProject(id)
+  /** 读取完全部数据后再一次性替换，避免加载失败时混入另一个项目的数据。 */
+  async function hydrate(summary: ProjectSummary, departure?: { draft: typeof draft.value }) {
+    const { id } = summary
+    const version = saves.version
+    const [
+      nextCharacters, nextRelations, nextEvents, nextArcs, nextChapters,
+      nextNotes, nextLayout, nextSnapshots, nextVocab,
+    ] = await Promise.all([
+      repo.characterList(id),
+      repo.relationList(id),
+      repo.eventList(id),
+      repo.arcList(id),
+      repo.chapterList(id),
+      repo.noteList(id),
+      repo.graphLayoutGet(id),
+      repo.backupList(id),
+      repo.vocabListForProject(id),
+    ])
+    const groups = await Promise.all(nextChapters.map((chapter) => repo.sceneList(id, chapter.id)))
+    // 读库期间仍可编辑旧页面；不得用旧读数回填新编辑，也不能将任务带入下一项目。
+    if (saves.pending && !(await flushPending())) return false
+    if (id === project.value?.id && version !== saves.version) return false
+    if (departure) {
+      if (draft.value !== departure.draft && !confirmDiscardRelation()) return false
+      resetProjectUi()
+    }
+    project.value = { ...summary }
+    characters.value = nextCharacters
+    relations.value = nextRelations
+    events.value = nextEvents
+    arcs.value = nextArcs
+    chapters.value = nextChapters
+    notes.value = nextNotes
+    layout.value = nextLayout
+    snapshots.value = nextSnapshots
+    scenes.value = groups.flat()
+    vocab.value = mergeVocab(nextVocab)
+    return true
+  }
+
+  function reload() {
+    return serializeProjectChange(async () => {
+      if (!(await flushPending()) || !project.value) return false
+      return hydrate(project.value)
+    })
+  }
+
+  async function requestOpen(id: string) {
+    try {
+      return await repo.projectOpen(id)
+    } catch (error) {
+      if (error instanceof ApiError && error.reason === "ALREADY_OPEN") return
+      throw error
+    }
+  }
+
+  function replaceProject(load: () => Promise<ProjectSummary | undefined>, skipIfOpen?: string) {
+    return serializeProjectChange(async () => {
+      if (skipIfOpen && project.value?.id === skipIfOpen) return true
+      if (!(await flushPending()) || !confirmDiscardRelation()) return false
+      const departure = { draft: draft.value }
+      const summary = await load()
+      // 其他窗口已聚焦或加载失败时，当前项目及其关系草稿仍留在原位。
+      if (!summary) return false
+      return hydrate(summary, departure)
+    })
+  }
+
+  async function loadProject(id: string): Promise<boolean> {
+    return replaceProject(() => requestOpen(id), id)
+  }
+
+  async function openProject(id: string): Promise<boolean> {
+    if (!(await loadProject(id))) return false
     await router.push({ name: "overview", params: { id } })
+    return true
+  }
+
+  /** 返回首页前关闭项目；导航由调用方负责。 */
+  function closeProject(): Promise<boolean> {
+    return serializeProjectChange(async () => {
+      if (!(await flushPending()) || !confirmDiscardRelation()) return false
+      const approvedDraft = draft.value
+      if (project.value) {
+        try {
+          do {
+            const version = saves.version
+            await repo.projectClose(project.value.id)
+            if (version === saves.version) break
+            // 关闭命令等待期间仍可能收到编辑，写入后需要再次释放项目连接。
+            if (!(await flushPending())) return false
+          } while (true)
+        } catch (error) {
+          fail(error)
+          return false
+        }
+      }
+      if (draft.value !== approvedDraft && !confirmDiscardRelation()) return false
+      resetProjectUi()
+      project.value = null
+      characters.value = []
+      relations.value = []
+      events.value = []
+      arcs.value = []
+      chapters.value = []
+      scenes.value = []
+      notes.value = []
+      snapshots.value = []
+      layout.value = emptyLayout()
+      vocab.value = { ...DEFAULT_VOCAB }
+      return true
+    })
   }
 
   /** 选择功能栏。 
@@ -457,7 +468,6 @@ export const useWorkspace = defineStore("workspace", () => {
     if (!(await guardLeave())) return
     selection.value = next
     confirm.value = null
-    if (next?.kind !== "relation") draft.value = null
     if (view && project.value) {
       await router.push({
         name: view,
@@ -472,25 +482,22 @@ export const useWorkspace = defineStore("workspace", () => {
   async function deleteProject(id: string) {
     if (!window.confirm("删除后无法恢复。确定删除这个项目？")) return
     if (project.value?.id === id) {
-      cancelAllPending()
-      await repo.projectClose(id).catch(() => undefined)
-      project.value = null
-      selection.value = null
+      if (!(await closeProject())) return
       await router.push({ name: "home" })
     }
     await repo.projectDelete(id)
-    recent.value = await repo.projectList()
+    await refreshRecent()
   }
 
   /** 自动保存当前项目。 */
   function scheduleProject() {
     const current = project.value
     if (!current) return
-    queue(`project:${current.id}`, async () => {
-      project.value = await repo.projectUpdate(
-        current.id, current.name, current.description
-      )
-      recent.value = await repo.projectList()
+    queue(`project:${current.id}`, async (isCurrent) => {
+      const saved = await repo.projectUpdate(current.id, current.name, current.description)
+      if (!isCurrent() || project.value !== current) return
+      Object.assign(current, saved)
+      await refreshRecent()
     })
   }
 
@@ -516,11 +523,11 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   function scheduleRelation(id: string) {
-    queue(`relation:${id}`, async () => {
+    queue(`relation:${id}`, async (isCurrent) => {
       const current = relations.value.find((item) => item.id === id)
       if (!current) return
       const saved = await repo.relationUpdate(projectId(), current)
-      Object.assign(current, saved)
+      if (isCurrent()) Object.assign(current, saved)
     })
   }
 
@@ -546,12 +553,12 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   function scheduleArc(id: string) {
-    queue(`arc:${id}`, async () => {
+    queue(`arc:${id}`, async (isCurrent) => {
       const current = arcs.value.find((item) => item.id === id)
       if (!current) return
       const saved = await repo.arcUpdate(projectId(), current)
       current.updatedAt = saved.updatedAt
-      current.title = saved.title
+      if (isCurrent()) current.title = saved.title
     })
   }
 
@@ -607,9 +614,17 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   function scheduleLayout(nodeId?: string) {
-    queue("layout", async () => {
-      const nodes = nodeId && layout.value.nodes[nodeId] ? { [nodeId]: layout.value.nodes[nodeId] } : {}
-      layout.value = await repo.graphLayoutSave(projectId(), layout.value.viewport, nodes)
+    if (nodeId) dirtyNodes.add(nodeId)
+    queue("layout", async (isCurrent) => {
+      const nodes: GraphLayout["nodes"] = {}
+      for (const id of dirtyNodes) {
+        const position = layout.value.nodes[id]
+        if (position) nodes[id] = { ...position }
+      }
+      const saved = await repo.graphLayoutSave(projectId(), { ...layout.value.viewport }, nodes)
+      if (!isCurrent()) return
+      dirtyNodes.clear()
+      layout.value.updatedAt = saved.updatedAt
     })
   }
 
@@ -662,8 +677,15 @@ export const useWorkspace = defineStore("workspace", () => {
   }
 
   /** 重排笔记。 */
+  // 排序命令返回的正文可能比输入框旧。只合并顺序，保留正在编辑的对象与待保存内容。
+  function mergeOrder<T extends { id: string; sortOrder: number }>(items: T[], ordered: T[]) {
+    const positions = new Map(ordered.map(item => [item.id, item.sortOrder]))
+    for (const item of items) item.sortOrder = positions.get(item.id) ?? item.sortOrder
+    items.sort((a, b) => a.sortOrder - b.sortOrder)
+  }
+
   async function applyNoteOrder(ids: string[]) {
-    notes.value = await repo.noteReorder(projectId(), ids)
+    mergeOrder(notes.value, await repo.noteReorder(projectId(), ids))
     markSaved()
   }
 
@@ -675,10 +697,16 @@ export const useWorkspace = defineStore("workspace", () => {
   }
 
   /** 开始编辑关系。更新关系草稿。 */
-  function beginRelation(sourceId = "") {
-    const fallback = characters.value.find((item) => item.id !== sourceId)
+  async function beginRelation(sourceId = "") {
+    // 先进入图谱，否则路由守卫会把刚创建的关系误认为待丢弃的草稿。
+    if (project.value && router.currentRoute.value.name !== "graph") {
+      if (await router.push({ name: "graph", params: { id: project.value.id } })) return
+    }
+    if (!confirmDiscardRelation()) return
+    const source = sourceId || characters.value[0]?.id || ""
+    const fallback = characters.value.find((item) => item.id !== source)
     draft.value = {
-      sourceId: sourceId || characters.value[0]?.id || "",
+      sourceId: source,
       targetId: fallback?.id || "",
       type: "待定",
       description: "",
@@ -687,7 +715,6 @@ export const useWorkspace = defineStore("workspace", () => {
     }
     selection.value = null
     confirm.value = null
-    if (project.value) void router.push({ name: "graph", params: { id: project.value.id } })
   }
 
   /** 保存关系草稿。 */
@@ -717,7 +744,7 @@ export const useWorkspace = defineStore("workspace", () => {
     const current = confirm.value
     if (!current) return
     const pid = projectId()
-    cancel(`${current.kind}:${current.id}`)
+    if (!(await flushPending())) return
     const deleteHandlers: Record<string, (entityId: string) => Promise<unknown>> = {
       character: (entityId) => repo.characterDelete(pid, entityId),
       relation: (entityId) => repo.relationDelete(pid, entityId),
@@ -730,7 +757,7 @@ export const useWorkspace = defineStore("workspace", () => {
     const run = deleteHandlers[current.kind]
     if (run) await run(current.id)
     confirm.value = null
-    selection.value = null
+    if (selection.value?.kind === current.kind && selection.value.id === current.id) selection.value = null
     await reload()
     markSaved()
   }
@@ -750,31 +777,21 @@ export const useWorkspace = defineStore("workspace", () => {
     const ids = sorted.map((item) => item.id)
     const [moved] = ids.splice(index, 1)
     ids.splice(next, 0, moved)
-    events.value = await repo.eventReorder(projectId(), ids)
-    markSaved()
+    await applyEventOrder(ids)
   }
 
-  /** 移动章节。 
-   * 
-   * @param id 章节 ID。
-   * @param delta 移动方向。
-   * 
-   * @returns 无返回值。
-  */
   async function applyEventOrder(ids: string[]) {
-    events.value = await repo.eventReorder(projectId(), ids)
+    mergeOrder(events.value, await repo.eventReorder(projectId(), ids))
     markSaved()
   }
 
   async function applyChapterOrder(ids: string[]) {
-    chapters.value = await repo.chapterReorder(projectId(), ids)
+    mergeOrder(chapters.value, await repo.chapterReorder(projectId(), ids))
     markSaved()
   }
 
   async function moveScene(chapterId: string, ids: string[]) {
-    const saved = await repo.sceneReorder(projectId(), chapterId, ids)
-    const others = scenes.value.filter((scene) => scene.chapterId !== chapterId)
-    scenes.value = [...others, ...saved]
+    mergeOrder(scenes.value, await repo.sceneReorder(projectId(), chapterId, ids))
     markSaved()
   }
 
@@ -786,8 +803,7 @@ export const useWorkspace = defineStore("workspace", () => {
     const ids = sorted.map((item) => item.id)
     const [moved] = ids.splice(index, 1)
     ids.splice(next, 0, moved)
-    chapters.value = await repo.chapterReorder(projectId(), ids)
-    markSaved()
+    await applyChapterOrder(ids)
   }
 
   /** 设置故事线的事件。 
@@ -805,7 +821,7 @@ export const useWorkspace = defineStore("workspace", () => {
   }
 
   async function applyArcOrder(ids: string[]) {
-    arcs.value = await repo.arcReorder(projectId(), ids)
+    mergeOrder(arcs.value, await repo.arcReorder(projectId(), ids))
     markSaved()
   }
 
@@ -827,6 +843,7 @@ export const useWorkspace = defineStore("workspace", () => {
 
   /** 创建备份。 */
   async function makeBackup() {
+    if (!(await flushPending())) return
     const snapshot = await repo.backupCreate(projectId())
     snapshots.value = await repo.backupList(projectId())
     markSaved()
@@ -839,9 +856,10 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   async function restoreBackup(snapshotAt: string) {
-    project.value = await repo.backupRestore(projectId(), snapshotAt)
-    await reload()
-    markSaved()
+    const id = projectId()
+    const restored = await replaceProject(() => repo.backupRestore(id, snapshotAt))
+    if (restored) markSaved()
+    return restored
   }
 
   /** 生成示例数据。 */
@@ -851,23 +869,26 @@ export const useWorkspace = defineStore("workspace", () => {
       await openProject(existing.id)
       return
     }
-    const summary = await createProject("北境剑录", "一部以北境剑庐为起点的长篇示例。沈照离庐三年，名册没有销名。")
-    const id = summary.id
+    await createAndOpen("北境剑录", "一部以北境剑庐为起点的长篇示例。沈照离庐三年，名册没有销名。", populateSample)
+  }
+
+  async function populateSample(id: string) {
     const people = [
       ["李玄", "剑庐主持", "在场", "保住剑庐名册上尚未销名的人。"],
       ["林默", "弟子", "在场", "找到离开剑庐的师姐沈照。"],
       ["沈照", "大师姐", "下落不明", "未知。离庐时没有销名。"],
       ["顾衡", "边镇都尉", "在场", "查清承安四年秋的城北火。"],
+      ["陆遥", "驿卒", "在场", "把夜袭当晚的军报送到剑庐。"],
     ] as const
     const createdPeople: Character[] = []
     for (const [name, role, status, goal] of people) {
-      const character = await repo.characterCreate(id, name)
+      const character = await repo.characterCreate(id, name, name === "林默" ? "0986-03-15" : undefined)
       character.role = role
       character.status = status
       character.goal = goal
       createdPeople.push(await repo.characterUpdate(id, character))
     }
-    const [li, lin, shen, gu] = createdPeople
+    const [li, lin, shen, gu, lu] = createdPeople
     await repo.relationCreate(id, { sourceId: li.id, targetId: lin.id, type: "师徒", description: "承安元年，李玄收林默为弟子。", directional: true, span: "当前" })
     await repo.relationCreate(id, { sourceId: li.id, targetId: shen.id, type: "师徒", description: "沈照是李玄收下的第一个弟子。", directional: true, span: "过去" })
     await repo.relationCreate(id, { sourceId: lin.id, targetId: shen.id, type: "同门", description: "林默称沈照为师姐。", directional: true, span: "当前" })
@@ -883,10 +904,11 @@ export const useWorkspace = defineStore("workspace", () => {
     const raid = await repo.eventCreate(id, "边镇夜袭")
     raid.storyTime = "承安四年秋"
     raid.description = "城北起火，顾衡负伤。李玄当天不在镇上。"
-    raid.participants = [{ characterId: gu.id, role: "" }]
+    raid.participants = [{ characterId: gu.id, role: "" }, { characterId: lu.id, role: "传信" }]
     await repo.eventUpdate(id, leave)
     await repo.eventUpdate(id, south)
     await repo.eventUpdate(id, raid)
+    await repo.eventReorder(id, [leave.id, raid.id, south.id])
     const main = await repo.arcCreate(id, "寻人", "主线")
     main.summary = "林默查清沈照为什么没有销名。"
     await repo.arcUpdate(id, main)
@@ -897,12 +919,14 @@ export const useWorkspace = defineStore("workspace", () => {
     await repo.arcSetEvents(id, side.id, [raid.id])
     const snow = await repo.chapterCreate(id, "雪线")
     snow.status = "草稿"
+    snow.storyDate = "1005-04-01"
     snow.summary = "叙述从南下那天早晨开始。"
     snow.content = "林默在官道边站到天色发白。剑还是离庐前那一把，鞘口的漆已经掉了。\n\n他没有再回头看剑庐的方向。名册上，沈照的名字还在。"
     snow.characterIds = [lin.id]
     snow.eventIds = [south.id]
     await repo.chapterUpdate(id, snow)
     const pact = await repo.chapterCreate(id, "旧约")
+    pact.storyDate = "1004-09-08"
     pact.summary = "回溯边镇夜袭，并写明名册规矩。"
     pact.content = "夜袭发生在承安四年秋。顾衡后来只说，城北的火不是军中升起的。\n\n李玄那天不在边上。他让林默记住：没销名的人，不算离开。"
     pact.characterIds = [gu.id, li.id, lin.id]
@@ -918,14 +942,15 @@ export const useWorkspace = defineStore("workspace", () => {
       [lin.id]: { x: 36, y: 280 },
       [shen.id]: { x: 300, y: 280 },
       [gu.id]: { x: 580, y: 280 },
+      [lu.id]: { x: 580, y: 510 },
     }
     await repo.graphLayoutSave(id, { x: 0, y: 0, zoom: 1 }, positions)
     await repo.backupCreate(id)
-    await reload()
   }
 
   /** 标记已保存。 */
   function markSaved() {
+    if (saves.pending) return
     savePhase.value = "saved"
     savedAt.value = new Date().toLocaleTimeString("zh-CN", { hour12: false })
     notice.value = ""
@@ -971,6 +996,10 @@ export const useWorkspace = defineStore("workspace", () => {
     inspectorRequest,
     draft,
     confirm,
+    savePhase,
+    savedAt,
+    slowSave,
+    canRetrySave,
     statusLabel,
     notice,
     characterFilter,
@@ -986,8 +1015,11 @@ export const useWorkspace = defineStore("workspace", () => {
     dismissRecovery,
     restoreRecovery,
     createProject,
+    refreshRecent,
     loadProject,
     openProject,
+    closeProject,
+    prepareClose,
     reload,
     select,
     scheduleProject,

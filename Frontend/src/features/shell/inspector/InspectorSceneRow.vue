@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Scene } from "../../../domain/types"
 import { useWorkspace } from "../../../stores/workspace"
+import InspectorDateField from "./InspectorDateField.vue"
 
 const { scene } = defineProps<{ scene: Scene }>()
 const store = useWorkspace()
@@ -16,6 +17,7 @@ function asking(id: string) {
     <input v-model="scene.title" type="text" @input="store.scheduleScene(scene.id)">
     <label class="field-label">故事内时间</label>
     <input :value="scene.storyTime ?? ''" type="text" @input="scene.storyTime = ($event.target as HTMLInputElement).value; store.scheduleScene(scene.id)">
+    <InspectorDateField v-model="scene.storyDate" label="场景故事日期" @change="store.scheduleScene(scene.id)" />
     <label class="field-label">摘要</label>
     <textarea v-model="scene.summary" rows="2" @input="store.scheduleScene(scene.id)"></textarea>
     <div v-if="asking(scene.id)" class="confirm">

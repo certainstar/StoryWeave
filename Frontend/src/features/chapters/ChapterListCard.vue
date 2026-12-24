@@ -23,7 +23,7 @@ const emit = defineEmits<{
     draggable="true"
     :class="{ 'is-dragging': dragging }"
     :aria-selected="selected"
-    @click="emit('select')"
+    @click="!$event.ctrlKey && emit('select')"
     @dragstart="emit('dragStart')"
     @dragend="emit('dragEnd')"
     @dragover.prevent

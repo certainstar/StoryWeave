@@ -3,21 +3,27 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import AppIcon from "../../components/ui/AppIcon.vue"
 import UiTooltip from "../../components/ui/UiTooltip.vue"
-import { VIEWS } from "../../domain/types"
+import { VIEWS, type ViewId } from "../../domain/types"
 import RelationCreateModal from "../graph/RelationCreateModal.vue"
 import SettingsLayout from "../settings/SettingsLayout.vue"
-import { useWorkspace } from "../../stores/workspace"
+import { useWorkspace, type Selection } from "../../stores/workspace"
 import InspectorPanel from "./InspectorPanel.vue"
 import { provideInspector } from "./inspectorContext"
 import QuickCreateDock from "./QuickCreateDock.vue"
+import SaveStatus from "./SaveStatus.vue"
 import TopSearch from "./TopSearch.vue"
 import { handleViewShortcut, viewShortcutLabel } from "./viewShortcuts"
+import WorkspaceMenu from "./WorkspaceMenu.vue"
+import { provideWorkspaceMenu } from "./workspaceContextMenu"
 
 const store = useWorkspace()
 const route = useRoute()
 const router = useRouter()
 const navExpanded = ref(window.innerWidth > 900)
 const inspectorOpen = ref(false)
+const detailTarget = ref<Selection>(null)
+const panelTarget = computed(() => detailTarget.value ?? store.selection)
+const { menu, close: closeMenu, background, suppressNavigation, handleMenuKey } = provideWorkspaceMenu(inspect)
 
 const nav = VIEWS
 const current = computed(() => String(route.name ?? ""))
@@ -36,35 +42,48 @@ function onResize() {
 async function ensureProject(id: string) {
   if (store.project?.id === id) return
   try {
-    await store.loadProject(id)
+    if (!await store.loadProject(id)) await router.replace({ name: "home" })
   } catch {
     await router.replace({ name: "home" })
   }
 }
 
 function onGlobalKey(event: KeyboardEvent) {
-  if (isSettings.value) return
+  if (isSettings.value || event.defaultPrevented || handleMenuKey(event)) return
   handleViewShortcut(event, (view) => store.select(null, view))
 }
 
 function closeInspector() {
   inspectorOpen.value = false
+  detailTarget.value = null
 }
 
 function openInspector() {
   inspectorOpen.value = true
 }
 
+// 只查看详情时不调用 store.select：它会触发离开草稿策略并切换编辑器。
+function inspect(target: NonNullable<Selection>) {
+  closeMenu()
+  store.confirm = null
+  detailTarget.value = target
+  openInspector()
+}
+
+function toggleInspector() {
+  if (inspectorOpen.value) closeInspector()
+  else openInspector()
+}
+
 provideInspector({
   open: openInspector,
   close: closeInspector,
-  toggle: () => {
-    inspectorOpen.value = !inspectorOpen.value
-  },
+  toggle: toggleInspector,
+  inspect,
 })
 
 function onWorkspacePointerDown(event: PointerEvent) {
-  if (!inspectorOpen.value) return
+  if (!inspectorOpen.value || event.button !== 0 || event.ctrlKey) return
   const target = event.target as HTMLElement
   if (target.closest(".inspector")) return
   if (target.closest(".topbar")) return
@@ -77,6 +96,7 @@ onMounted(() => {
   onResize()
   window.addEventListener("resize", onResize)
   document.addEventListener("keydown", onGlobalKey)
+  document.addEventListener("contextmenu", suppressNavigation)
   const id = String(route.params.id ?? "")
   if (id) void ensureProject(id)
 })
@@ -84,6 +104,12 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("resize", onResize)
   document.removeEventListener("keydown", onGlobalKey)
+  document.removeEventListener("contextmenu", suppressNavigation)
+})
+
+watch([() => route.fullPath, () => store.selection, () => store.project?.id], () => {
+  detailTarget.value = null
+  closeMenu()
 })
 
 watch(
@@ -96,6 +122,7 @@ watch(
 watch(
   () => store.inspectorRequest,
   () => {
+    detailTarget.value = null
     openInspector()
   },
 )
@@ -107,7 +134,7 @@ watch(
   </SettingsLayout>
   <div v-else class="app">
     <div v-if="store.recovery.needed" class="banner">
-      <span>上次没有正常退出。可以恢复 {{ store.recovery.snapshotAt }} 的快照。</span>
+      <span>上次异常退出，可恢复《{{ store.recent.find(p => p.id === store.recovery.projectId)?.name }}》在 {{ store.recovery.snapshotAt }} 的快照。</span>
       <button class="btn primary" type="button" @click="store.restoreRecovery()">恢复</button>
       <button class="btn" type="button" @click="store.dismissRecovery()">保持现状</button>
     </div>
@@ -118,14 +145,14 @@ watch(
       </div>
       <TopSearch />
       <div class="top-actions">
-        <span class="status">{{ store.statusLabel }}</span>
+        <SaveStatus />
         <UiTooltip :label="inspectorOpen ? '收起详情' : '展开详情'" placement="bottom">
           <button
             class="icon-btn topbar-action-btn"
             type="button"
             :aria-label="inspectorOpen ? '收起详情' : '展开详情'"
             :aria-pressed="inspectorOpen"
-            @click="inspectorOpen = !inspectorOpen"
+            @click="toggleInspector"
           >
             <AppIcon name="panel-right" :size="20" :stroke-width="1.75" />
           </button>
@@ -173,18 +200,19 @@ watch(
           <span class="nav-label">{{ view.label }}</span>
         </button>
       </nav>
-      <main class="workspace">
-        <div class="workspace-scroll">
+      <main class="workspace" @contextmenu="background($event, current as ViewId)">
+        <div class="workspace-scroll" @scroll="closeMenu">
           <RouterView />
         </div>
       </main>
-      <aside class="inspector" aria-label="详情" @pointerdown.stop>
-        <div class="inspector-scroll">
-          <InspectorPanel />
+      <aside class="inspector" aria-label="详情" :inert="!inspectorOpen" @pointerdown.stop>
+        <div :key="`${panelTarget?.kind}:${panelTarget?.id}`" class="inspector-scroll">
+          <InspectorPanel :target="panelTarget" />
         </div>
       </aside>
     </div>
     <QuickCreateDock v-if="store.project" />
+    <WorkspaceMenu v-if="menu" :anchor="menu.anchor" :items="menu.items" label="快捷操作" @close="closeMenu" />
   </div>
   <RelationCreateModal />
 </template>

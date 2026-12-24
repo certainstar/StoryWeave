@@ -3,6 +3,7 @@ import type { Character } from "../../../domain/types"
 import { applyAliases, nameOf, relationsOf } from "./inspectorForm"
 import { useWorkspace } from "../../../stores/workspace"
 import VocabField from "../../../components/ui/VocabField.vue"
+import InspectorDateField from "./InspectorDateField.vue"
 import InspectorDelete from "./InspectorDelete.vue"
 
 const { character } = defineProps<{ character: Character }>()
@@ -16,6 +17,7 @@ const store = useWorkspace()
   <input v-model="character.name" type="text" @input="store.scheduleCharacter(character.id)">
   <label class="field-label">别名</label>
   <input :value="character.aliases.join('、')" type="text" @input="applyAliases(($event.target as HTMLInputElement).value, character, store)">
+  <InspectorDateField :key="character.id" v-model="character.birthDate" label="生辰" @change="store.scheduleCharacter(character.id)" />
   <label class="field-label">身份</label>
   <input v-model="character.role" type="text" @input="store.scheduleCharacter(character.id)">
   <VocabField

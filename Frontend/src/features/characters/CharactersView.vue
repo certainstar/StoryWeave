@@ -4,10 +4,12 @@ import { handleGridArrowKey } from "../../domain/gridKeyboard"
 import SwSelect from "../../components/ui/SwSelect.vue"
 import { useWorkspace } from "../../stores/workspace"
 import PageHead from "../shell/PageHead.vue"
+import { useWorkspaceMenu } from "../shell/workspaceContextMenu"
 import CharacterCard from "./CharacterCard.vue"
 import { filterCharacters } from "./characterHelpers"
 
 const store = useWorkspace()
+const menu = useWorkspaceMenu()
 
 const grid = useTemplateRef("grid")
 const rows = computed(() => filterCharacters(store.characters, store.statusFilter, store.characterFilter))
@@ -63,6 +65,7 @@ function onGridKey(event: KeyboardEvent) {
       :data-id="character.id"
       :character="character"
       :selected="store.selection?.kind === 'character' && store.selection.id === character.id"
+      @contextmenu="menu.entity($event, 'character', character.id)"
       @select="store.select({ kind: 'character', id: character.id })"
     />
   </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, useTemplateRef } from "vue"
+import { nextTick, ref, useTemplateRef, watch } from "vue"
 
 const props = withDefaults(
   defineProps<{ label: string; placement?: "top" | "bottom" | "left" | "right" }>(),
@@ -34,7 +34,7 @@ async function position() {
   tipStyle.value = { left: `${left}px`, top: `${top}px`, transform }
   await nextTick()
   const tip = tipRef.value
-  if (!tip) return
+  if (!open.value || !tip) return
   const box = tip.getBoundingClientRect()
   let dx = 0
   let dy = 0
@@ -59,6 +59,41 @@ function show() {
 function hide() {
   open.value = false
 }
+
+function onKey(event: KeyboardEvent) {
+  if (event.key === "Escape" && !event.isComposing) hide()
+}
+
+function onFocus(event: FocusEvent) {
+  if (event.target instanceof Element && event.target.matches(":focus-visible")) show()
+}
+
+watch([() => props.label, () => props.placement], hide)
+// 浮层传送到 body 后不再跟随按钮布局，只有显示期间才监听窗口变化。
+watch(open, (visible, _, onCleanup) => {
+  const el = host.value
+  if (!visible || !el) return
+  const controller = new AbortController()
+  const options = { capture: true, signal: controller.signal }
+  window.addEventListener("scroll", hide, options)
+  window.addEventListener("resize", hide, options)
+  window.addEventListener("blur", hide, { signal: controller.signal })
+  document.addEventListener("pointerdown", hide, options)
+  document.addEventListener("keydown", onKey, options)
+  document.addEventListener("visibilitychange", hide, options)
+  // 用按钮原位置作为观测范围，也能发现宽高不变、但随布局平移的情况。
+  const box = el.getBoundingClientRect()
+  const margin = [-box.top, box.right - innerWidth, box.bottom - innerHeight, -box.left]
+    .map(value => `${Math.ceil(value) + 1}px`).join(" ")
+  const observer = new IntersectionObserver(([entry]) => {
+    if (entry.intersectionRatio < 0.99) hide()
+  }, { rootMargin: margin, threshold: 0.99 })
+  observer.observe(el)
+  onCleanup(() => {
+    controller.abort()
+    observer.disconnect()
+  })
+})
 </script>
 
 <template>
@@ -67,7 +102,8 @@ function hide() {
     class="ui-tooltip-host"
     @mouseenter="show"
     @mouseleave="hide"
-    @focusin="show"
+    @click.capture="hide"
+    @focusin="onFocus"
     @focusout="hide"
   >
     <slot />

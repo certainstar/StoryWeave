@@ -161,10 +161,67 @@
 }
 
 .sw-select-check {
-  width: 1.1em;
+  display: grid;
+  place-items: center;
+  width: 15px;
   flex-shrink: 0;
   color: var(--seal);
   font-size: 12px;
+}
+
+.sw-select-root.is-compact {
+  min-width: 0;
+
+  .sw-select-trigger {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 14px;
+    border-color: color-mix(in srgb, var(--line) 64%, transparent);
+    background: color-mix(in srgb, var(--seal) 5%, var(--sheet));
+
+    > svg, .sw-select-chevron { color: var(--muted); flex: none; }
+    &:hover, &:focus-visible, &[aria-expanded="true"] {
+      border-color: color-mix(in srgb, var(--seal) 50%, var(--line));
+      background: var(--sheet);
+      > svg, .sw-select-chevron { color: var(--seal); }
+    }
+  }
+}
+
+.sw-select-root.is-compact, .sw-select-menu.is-compact {
+  .sw-select-value {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+}
+
+.sw-select-menu.is-compact {
+  position: fixed;
+  inset: auto;
+  z-index: 54;
+  padding: 5px;
+  background: var(--sheet);
+  border-color: var(--line);
+  box-shadow: var(--shadow), 0 3px 10px color-mix(in srgb, var(--ink) 7%, transparent);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+
+  .sw-select-option { padding: 8px; gap: 6px; }
+  .sw-select-check { order: 1; }
+  .sw-select-option[aria-disabled="true"] {
+    cursor: not-allowed;
+    color: var(--muted);
+    opacity: .6;
+    background: transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    .sw-select-option { transition: none; }
+  }
 }
 
 .sw-combobox {

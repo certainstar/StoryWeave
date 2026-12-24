@@ -7,6 +7,8 @@ mod backup;
 mod bootstrap;
 mod chapters;
 mod characters;
+#[cfg(test)]
+mod date_tests;
 mod events;
 mod guards;
 mod inputs;

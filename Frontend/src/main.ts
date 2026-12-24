@@ -11,9 +11,14 @@ app.use(router)  // 使用路由
 
 import { useWorkspace } from "./stores/workspace"
 router.beforeEach(async (to, from) => {
-  if (!from.name || to.name === from.name) return true
+  if (!from.name) return true
   const store = useWorkspace()
-  if (!store.project && to.name !== "home") return true
+  if (to.name === "home" && store.project) return store.closeProject()
+  if (!store.project) return true
+  if (typeof to.params.id === "string" && to.params.id !== store.project.id) {
+    return store.loadProject(to.params.id)
+  }
+  if (to.name === from.name) return true
   return store.guardLeave()
 })
 

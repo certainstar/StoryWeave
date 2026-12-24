@@ -208,7 +208,6 @@ onUnmounted(() => {
       >
         <span v-if="isBookmarked(idx)" class="book-page-ribbon" aria-hidden="true" />
         <div v-if="page.kind === 'cover'" class="book-stf-plate book-stf-cover">
-          <p class="book-stf-cover-eyebrow">翻阅</p>
           <h1 class="book-stf-cover-title">{{ page.bookTitle }}</h1>
         </div>
         <div v-else-if="page.kind === 'end'" class="book-stf-plate book-stf-end">

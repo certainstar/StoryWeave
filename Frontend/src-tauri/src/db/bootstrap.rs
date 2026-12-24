@@ -17,14 +17,41 @@ pub fn connect(path: &Path) -> Result<Connection, ApiError> {
 
 /// 把项目库补到当前结构。可以重复调用。
 pub fn migrate(conn: &Connection) -> Result<(), ApiError> {
-    conn.execute_batch(SCHEMA).map_err(migration)?;
-    let version: i64 = conn
+    let (existing, tracked): (bool, bool) = conn
         .query_row(
+            "SELECT COUNT(*) > 0, COUNT(*) FILTER (WHERE name = 'schema_migrations') > 0
+             FROM sqlite_master WHERE type = 'table'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(migration)?;
+    let version: i64 = if tracked {
+        conn.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
             [],
             |row| row.get(0),
         )
+        .map_err(migration)?
+    } else {
+        0
+    };
+    if existing && version < 4 {
+        super::backup::backup_before_v4(conn)?;
+    }
+    // v3 重建父表时，DROP TABLE 不应级联删除场景、关系和引用。
+    if version < 3 {
+        conn.execute_batch("PRAGMA foreign_keys = OFF")
+            .map_err(migration)?;
+    }
+    let result = migrate_transaction(conn, version);
+    conn.execute_batch("PRAGMA foreign_keys = ON")
         .map_err(migration)?;
+    result
+}
+
+fn migrate_transaction(conn: &Connection, version: i64) -> Result<(), ApiError> {
+    let tx = conn.unchecked_transaction().map_err(migration)?;
+    conn.execute_batch(SCHEMA).map_err(migration)?;
     if version < 1 {
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?1)",
@@ -32,16 +59,11 @@ pub fn migrate(conn: &Connection) -> Result<(), ApiError> {
         )
         .map_err(migration)?;
     }
-    let version: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(migration)?;
     if version < 2 {
         let mut has_sort = false;
-        let mut info = conn.prepare("PRAGMA table_info(notes)").map_err(migration)?;
+        let mut info = conn
+            .prepare("PRAGMA table_info(notes)")
+            .map_err(migration)?;
         let columns = info
             .query_map([], |row| row.get::<_, String>(1))
             .map_err(migration)?;
@@ -84,13 +106,6 @@ pub fn migrate(conn: &Connection) -> Result<(), ApiError> {
         [],
     )
     .map_err(migration)?;
-    let version: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(migration)?;
     if version < 3 {
         conn.execute_batch(
             r#"
@@ -175,7 +190,31 @@ pub fn migrate(conn: &Connection) -> Result<(), ApiError> {
         )
         .map_err(migration)?;
     }
-    Ok(())
+    if version < 4 {
+        for (table, column) in [
+            ("characters", "birth_date"),
+            ("chapters", "story_date"),
+            ("scenes", "story_date"),
+        ] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                    [table, column],
+                    |row| row.get(0),
+                )
+                .map_err(migration)?;
+            if !exists {
+                conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"), [])
+                    .map_err(migration)?;
+            }
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?1)",
+            [now()],
+        )
+        .map_err(migration)?;
+    }
+    tx.commit().map_err(migration)
 }
 
 /// 初始化应用库。

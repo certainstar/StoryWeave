@@ -126,7 +126,7 @@ export interface StoryRepository {
    *
    * @returns 返回新人物。空白姓名抛出 `EMPTY_NAME`。
   */
-  characterCreate(projectId: string, name: string): Promise<Character>
+  characterCreate(projectId: string, name: string, birthDate?: string | null): Promise<Character>
 
   /**
    * 修改人物。
@@ -301,8 +301,8 @@ export interface StoryRepository {
    * 
    * @returns 返回新建的章节。
   */
-  chapterCreate(projectId: string, title: string): Promise<Chapter>
-  /** 修改章节。`content` 保存 Markdown 原文。
+  chapterCreate(projectId: string, title: string, storyDate?: string | null): Promise<Chapter>
+  /** 修改章节。`content` 保存正文原文。
    * 
    * @param projectId - 项目 id。
    * @param chapter - 要保存的章节。
@@ -341,7 +341,7 @@ export interface StoryRepository {
    * 
    * @returns 返回新建的场景。
   */
-  sceneCreate(projectId: string, chapterId: string, title: string): Promise<Scene>
+  sceneCreate(projectId: string, chapterId: string, title: string, storyDate?: string | null): Promise<Scene>
   /** 修改场景。
    * 
    * @param projectId - 项目 id。

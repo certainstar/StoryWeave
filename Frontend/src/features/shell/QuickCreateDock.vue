@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue"
+import { computed, ref, useTemplateRef, watch } from "vue"
 import { useRoute } from "vue-router"
 import type { ViewId } from "../../domain/types"
 import { useWorkspace } from "../../stores/workspace"
+import { createActions } from "./createActions"
+import { fit, usePositioning, viewport, type Point } from "./floatingMenu"
+import WorkspaceMenu from "./WorkspaceMenu.vue"
 
 const DOCK_POS_KEY = "storyweave.create-dock-pos"
 
 const store = useWorkspace()
 const route = useRoute()
 const open = ref(false)
-const dock = useTemplateRef("dock")
-const pos = ref<{ x: number; y: number } | null>(null)
+const fab = useTemplateRef("fab")
+const startAtEnd = ref(false)
+const pos = ref<Point>()
+let custom = loadPosition()
 const drag = ref({
   pointerId: -1,
   moved: false,
@@ -20,31 +25,7 @@ const drag = ref({
   startY: 0,
 })
 
-type Action = { id: string; label: string; hint: string; run: () => void | Promise<void> }
-
-const view = computed(() => String(route.name ?? "") as ViewId)
-
-const actions = computed<Action[]>(() => {
-  const base: Action[] = [
-    { id: "character", label: "人物", hint: "立档", run: () => store.createCharacter() },
-    { id: "relation", label: "关系", hint: "牵线", run: () => store.beginRelation() },
-    { id: "event", label: "事件", hint: "落笔", run: () => store.createEvent() },
-    { id: "arc", label: "故事线", hint: "成章", run: () => store.createArc() },
-    { id: "chapter", label: "章节", hint: "开卷", run: () => store.createChapter() },
-    { id: "note", label: "笔记", hint: "备忘", run: () => store.createNote() },
-  ]
-  const order: Record<string, string[]> = {
-    characters: ["character", "relation", "note"],
-    graph: ["relation", "character", "note"],
-    timeline: ["event", "chapter", "character"],
-    arcs: ["arc", "event", "chapter"],
-    chapters: ["chapter", "event", "note"],
-    notes: ["note", "chapter", "event"],
-    overview: ["character", "event", "chapter", "arc", "relation", "note"],
-  }
-  const rank = order[view.value] ?? order.overview
-  return [...base].sort((a, b) => rank.indexOf(a.id) - rank.indexOf(b.id))
-})
+const actions = computed(() => createActions(store, route.name as ViewId))
 
 const dockStyle = computed(() => {
   if (!pos.value) return undefined
@@ -56,34 +37,23 @@ const dockStyle = computed(() => {
   }
 })
 
-function clamp(n: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, n))
-}
+usePositioning(() => fab.value, () => {
+  const rect = fab.value?.getBoundingClientRect()
+  if (!rect || (drag.value.pointerId >= 0 && drag.value.moved)) return
+  const bounds = viewport()
+  pos.value = fit(custom ?? {
+    x: bounds.right - rect.width - 16,
+    y: bounds.bottom - rect.height - 16,
+  }, rect, bounds)
+})
 
-function ensurePosition() {
-  const el = dock.value
-  if (!el) return
-  if (pos.value) return
-  const rect = el.getBoundingClientRect()
-  pos.value = { x: rect.left, y: rect.top }
-}
-
-function savePosition() {
-  if (!pos.value) return
-  try {
-    localStorage.setItem(DOCK_POS_KEY, JSON.stringify(pos.value))
-  } catch {
-    /* 忽略 */
-  }
-}
-
-function loadPosition() {
+function loadPosition(): Point | undefined {
   try {
     const raw = localStorage.getItem(DOCK_POS_KEY)
     if (!raw) return
     const parsed = JSON.parse(raw) as { x?: number; y?: number }
-    if (typeof parsed.x === "number" && typeof parsed.y === "number") {
-      pos.value = { x: parsed.x, y: parsed.y }
+    if (typeof parsed.x === "number" && typeof parsed.y === "number" && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+      return { x: parsed.x, y: parsed.y }
     }
   } catch {
     /* 忽略 */
@@ -91,9 +61,7 @@ function loadPosition() {
 }
 
 function onFabPointerDown(event: PointerEvent) {
-  if (event.button !== 0) return
-  ensurePosition()
-  if (!pos.value) return
+  if (event.button !== 0 || !event.isPrimary || !pos.value) return
   drag.value = {
     pointerId: event.pointerId,
     moved: false,
@@ -112,78 +80,71 @@ function onFabPointerMove(event: PointerEvent) {
   if (!drag.value.moved && Math.hypot(dx, dy) < 7) return
   drag.value.moved = true
   open.value = false
-  const el = dock.value
-  const w = el?.offsetWidth ?? 96
-  const h = el?.offsetHeight ?? 52
-  pos.value = {
-    x: clamp(event.clientX - drag.value.offsetX, 8, window.innerWidth - w - 8),
-    y: clamp(event.clientY - drag.value.offsetY, 8, window.innerHeight - h - 8),
-  }
+  pos.value = fit({
+    x: event.clientX - drag.value.offsetX,
+    y: event.clientY - drag.value.offsetY,
+  }, (event.currentTarget as HTMLElement).getBoundingClientRect())
 }
 
 function onFabPointerUp(event: PointerEvent) {
   if (drag.value.pointerId !== event.pointerId) return
-  const wasDrag = drag.value.moved
   drag.value.pointerId = -1
-  drag.value.moved = false
+  if (!drag.value.moved || !pos.value) return
+  custom = fit(pos.value, (event.currentTarget as HTMLElement).getBoundingClientRect())
+  pos.value = custom
   try {
-    ;(event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId)
+    localStorage.setItem(DOCK_POS_KEY, JSON.stringify(custom))
   } catch {
-    /* 已释放 */
+    /* 存储不可用时保留本次会话的锚点。 */
   }
-  if (wasDrag) {
-    savePosition()
-    return
-  }
+}
+
+function toggle(event: MouseEvent) {
+  if (event.detail && drag.value.moved) return
+  startAtEnd.value = false
   open.value = !open.value
 }
 
-async function run(action: Action) {
-  open.value = false
-  await action.run()
+function openFromKey(end: boolean) {
+  startAtEnd.value = end
+  open.value = true
 }
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape" && open.value) {
-    event.preventDefault()
-    open.value = false
-  }
-}
-
-onMounted(() => {
-  loadPosition()
-  document.addEventListener("keydown", onKeydown)
-})
-
-onUnmounted(() => document.removeEventListener("keydown", onKeydown))
+watch(() => route.fullPath, () => { open.value = false })
 </script>
 
 <template>
   <div
-    ref="dock"
     class="create-dock"
-    :class="{ 'is-open': open, 'is-custom-pos': Boolean(pos), 'is-dragging': drag.pointerId >= 0 && drag.moved }"
+    :class="{ 'is-dragging': drag.pointerId >= 0 && drag.moved }"
     :style="dockStyle"
   >
-    <transition name="dock-rise">
-      <div v-if="open" class="create-menu" role="menu" aria-label="快捷新建">
-        <button v-for="action in actions" :key="action.id" class="create-item" type="button" role="menuitem" @click="run(action)">
-          <span class="create-hint">{{ action.hint }}</span>
-          <span>{{ action.label }}</span>
-        </button>
-      </div>
-    </transition>
     <button
+      ref="fab"
       class="create-fab"
       type="button"
       :aria-expanded="open"
+      aria-haspopup="menu"
       aria-label="新建（可拖动）"
+      @click="toggle"
+      @keydown.down.prevent.stop="openFromKey(false)"
+      @keydown.up.prevent.stop="openFromKey(true)"
       @pointerdown="onFabPointerDown"
       @pointermove="onFabPointerMove"
       @pointerup="onFabPointerUp"
       @pointercancel="onFabPointerUp"
+      @lostpointercapture="onFabPointerUp"
     >
-      <span class="create-fab-glyph">{{ open ? "收" : "新建" }}</span>
+      <span class="create-fab-glyph">{{ open ? "收起" : "新建" }}</span>
     </button>
+    <WorkspaceMenu
+      v-if="open && fab"
+      :anchor="fab"
+      :items="actions"
+      :start-at-end="startAtEnd"
+      label="快捷新建"
+      grid
+      @close="open = false"
+    />
   </div>
 </template>

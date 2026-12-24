@@ -1,19 +1,24 @@
 import { computed } from "vue"
 import { useRoute } from "vue-router"
-import { useWorkspace } from "../../stores/workspace"
+import { useWorkspace, type Selection } from "../../stores/workspace"
 
 /** 详情面板：当前视图与选中实体。 */
-export function useInspectorSelection() {
+export function useInspectorSelection(target: () => Selection) {
   const store = useWorkspace()
   const route = useRoute()
   const view = computed(() => String(route.name ?? ""))
 
-  const character = computed(() => store.characters.find((item) => store.selection?.kind === "character" && item.id === store.selection.id))
-  const relation = computed(() => store.relations.find((item) => store.selection?.kind === "relation" && item.id === store.selection.id))
-  const event = computed(() => store.events.find((item) => store.selection?.kind === "event" && item.id === store.selection.id))
-  const arc = computed(() => store.arcs.find((item) => store.selection?.kind === "arc" && item.id === store.selection.id))
-  const chapter = computed(() => store.chapters.find((item) => store.selection?.kind === "chapter" && item.id === store.selection.id))
-  const note = computed(() => store.notes.find((item) => store.selection?.kind === "note" && item.id === store.selection.id))
+  function resolve<T extends { id: string }>(kind: NonNullable<Selection>["kind"], items: T[]) {
+    const selection = target()
+    return selection?.kind === kind ? items.find((item) => item.id === selection.id) : undefined
+  }
+
+  const character = computed(() => resolve("character", store.characters))
+  const relation = computed(() => resolve("relation", store.relations))
+  const event = computed(() => resolve("event", store.events))
+  const arc = computed(() => resolve("arc", store.arcs))
+  const chapter = computed(() => resolve("chapter", store.chapters))
+  const note = computed(() => resolve("note", store.notes))
   const chapterScenes = computed(() =>
     store.scenes.filter((scene) => scene.chapterId === chapter.value?.id).sort((a, b) => a.sortOrder - b.sortOrder),
   )

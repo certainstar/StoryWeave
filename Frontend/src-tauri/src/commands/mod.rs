@@ -3,11 +3,30 @@
 //! 参数在 JSON 里使用驼峰。成功和失败都放进 [`CommandResult`](crate::error::CommandResult)。
 
 use crate::db::{self, ArcInput, ChapterInput, CharacterInput, EventInput, NoteInput, RelationInput, SceneInput};
-use crate::error::CommandResult;
+use crate::error::{ApiError, CommandResult};
 use crate::models::*;
 use crate::state::AppState;
 use std::collections::BTreeMap;
-use tauri::State;
+use tauri::{ipc::{CommandArg, CommandItem, InvokeError}, Manager, State, WebviewWindow};
+
+/// 调用窗口由 Tauri 提供，不能由 JS 指定。普通项目命令只能访问本窗口认领的连接。
+pub struct WindowState<'a> {
+    app: State<'a, AppState>,
+    label: &'a str,
+}
+
+impl<'a, R: tauri::Runtime> CommandArg<'a, R> for WindowState<'a> {
+    fn from_command(command: CommandItem<'a, R>) -> Result<Self, InvokeError> {
+        let webview = command.message.webview_ref();
+        Ok(Self { app: webview.state(), label: webview.label() })
+    }
+}
+
+impl WindowState<'_> {
+    fn with_project<T>(&self, id: &str, f: impl FnOnce(&rusqlite::Connection) -> Result<T, ApiError>) -> Result<T, ApiError> {
+        self.app.with_owned_project(self.label, id, f)
+    }
+}
 
 /// 读取主题、最近项目，以及是否需要询问恢复。
 ///
@@ -85,7 +104,7 @@ pub fn vocab_list() -> CommandResult<crate::models::VocabDto> {
 /// 读取预设与本项目自定义合并后的词表。
 #[tauri::command(rename_all = "camelCase")]
 pub fn vocab_list_for_project(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
 ) -> CommandResult<crate::models::VocabDto> {
     CommandResult::from_result(state.with_project(&project_id, db::list_vocab))
@@ -94,7 +113,7 @@ pub fn vocab_list_for_project(
 /// 保存自定义词条到项目词表并返回最新列表。
 #[tauri::command(rename_all = "camelCase")]
 pub fn vocab_ensure(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     category: String,
     label: String,
@@ -122,18 +141,22 @@ pub fn project_list(state: State<'_, AppState>) -> CommandResult<Vec<ProjectSumm
 /// 返回项目摘要。空白名称返回 `EMPTY_NAME`。
 #[tauri::command(rename_all = "camelCase")]
 pub fn project_create(
+    handle: tauri::AppHandle,
     state: State<'_, AppState>,
     name: String,
     description: Option<String>,
 ) -> CommandResult<ProjectSummary> {
     CommandResult::from_result((|| {
         let app = state.app.lock().map_err(|_| crate::error::ApiError::storage())?;
-        db::create_project(
+        let summary = db::create_project(
             &app,
             &db::project_dir(&state.data_dir),
             &name,
             description.as_deref().unwrap_or(""),
-        )
+        )?;
+        drop(app);
+        crate::windows::refresh(&handle);
+        Ok(summary)
     })())
 }
 
@@ -143,11 +166,17 @@ pub fn project_create(
 ///
 /// 返回项目摘要。不存在时返回 `NOT_FOUND`。
 #[tauri::command]
-pub fn project_open(state: State<'_, AppState>, id: String) -> CommandResult<ProjectSummary> {
+pub fn project_open(window: WebviewWindow, state: State<'_, AppState>, id: String) -> CommandResult<ProjectSummary> {
     CommandResult::from_result((|| {
-        state.ensure_open(&id)?;
-        let app = state.app.lock().map_err(|_| crate::error::ApiError::storage())?;
-        db::mark_opened(&app, &id)
+        if let Some(owner) = state.claim(window.label(), &id)? {
+            crate::windows::focus(window.app_handle(), &owner);
+            return Err(ApiError::validation("ALREADY_OPEN", "已切换到打开这本书的窗口。"));
+        }
+        let app = state.app.lock().map_err(|_| ApiError::storage())?;
+        let summary = db::mark_opened(&app, &id)?;
+        drop(app);
+        crate::windows::opened(&window, &summary);
+        Ok(summary)
     })())
 }
 
@@ -158,13 +187,19 @@ pub fn project_open(state: State<'_, AppState>, id: String) -> CommandResult<Pro
 /// * `description` - 新简介。省略则不改。
 #[tauri::command(rename_all = "camelCase")]
 pub fn project_update(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
     name: Option<String>,
     description: Option<String>,
 ) -> CommandResult<ProjectSummary> {
     CommandResult::from_result((|| {
-        update_open_project(&state, &id, name.as_deref(), description.as_deref())
+        let summary = state.with_owned_project(window.label(), &id, |conn| {
+            let app = state.app.lock().map_err(|_| ApiError::storage())?;
+            db::update_project(&app, conn, &id, name.as_deref(), description.as_deref())
+        })?;
+        crate::windows::opened(&window, &summary);
+        Ok(summary)
     })())
 }
 
@@ -174,18 +209,21 @@ pub fn project_update(
 ///
 /// 返回 `{ closed: true }`。
 #[tauri::command]
-pub fn project_close(state: State<'_, AppState>, id: String) -> CommandResult<Closed> {
-    CommandResult::from_result(state.close_project(&id).map(|_| Closed { closed: true }))
+pub fn project_close(window: WebviewWindow, state: State<'_, AppState>, id: String) -> CommandResult<Closed> {
+    CommandResult::from_result((|| {
+        state.check_owner(window.label(), &id)?;
+        state.release(window.label())?;
+        let _ = window.set_title("墨织");
+        Ok(Closed { closed: true })
+    })())
 }
 
 /// 删除项目及其快照。
 #[tauri::command(rename_all = "camelCase")]
-pub fn project_delete(state: State<'_, AppState>, id: String) -> CommandResult<Deleted> {
+pub fn project_delete(window: WebviewWindow, state: State<'_, AppState>, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result((|| {
-        let _ = state.close_project(&id);
-        let data_dir = state.data_dir.clone();
-        let app = state.app.lock().map_err(|_| crate::error::ApiError::storage())?;
-        db::delete_project(&app, &data_dir, &id)?;
+        state.delete(window.label(), &id)?;
+        crate::windows::refresh(window.app_handle());
         Ok(Deleted { deleted_id: id })
     })())
 }
@@ -194,7 +232,7 @@ pub fn project_delete(state: State<'_, AppState>, id: String) -> CommandResult<D
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn character_list(state: State<'_, AppState>, project_id: String) -> CommandResult<Vec<Character>> {
+pub fn character_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<Character>> {
     CommandResult::from_result(state.with_project(&project_id, db::list_characters))
 }
 
@@ -205,7 +243,8 @@ pub fn character_list(state: State<'_, AppState>, project_id: String) -> Command
 /// * 其余字段可省略。
 #[tauri::command(rename_all = "camelCase")]
 pub fn character_create(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
+    birth_date: Option<String>,
     project_id: String,
     name: String,
     aliases: Option<Vec<String>>,
@@ -217,7 +256,7 @@ pub fn character_create(
     notes: Option<String>,
     status: Option<String>,
 ) -> CommandResult<Character> {
-    let input = CharacterInput { name: Some(name), aliases, role, appearance, personality, goal, background, notes, status };
+    let input = CharacterInput { name: Some(name), aliases, birth_date, role, appearance, personality, goal, background, notes, status };
     CommandResult::from_result(state.with_project(&project_id, |conn| db::create_character(conn, input)))
 }
 
@@ -227,7 +266,8 @@ pub fn character_create(
 /// * `id` - 人物 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn character_update(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
+    birth_date: Option<String>,
     project_id: String,
     id: String,
     name: Option<String>,
@@ -240,7 +280,7 @@ pub fn character_update(
     notes: Option<String>,
     status: Option<String>,
 ) -> CommandResult<Character> {
-    let input = CharacterInput { name, aliases, role, appearance, personality, goal, background, notes, status };
+    let input = CharacterInput { name, aliases, birth_date, role, appearance, personality, goal, background, notes, status };
     CommandResult::from_result(state.with_project(&project_id, |conn| db::update_character(conn, &id, input)))
 }
 
@@ -251,7 +291,7 @@ pub fn character_update(
 ///
 /// 返回被删除的 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn character_delete(state: State<'_, AppState>, project_id: String, id: String) -> CommandResult<Deleted> {
+pub fn character_delete(state: WindowState<'_>, project_id: String, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result(
         state.with_project(&project_id, |conn| db::delete_character(conn, &id).map(|deleted_id| Deleted { deleted_id })),
     )
@@ -261,7 +301,7 @@ pub fn character_delete(state: State<'_, AppState>, project_id: String, id: Stri
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn relation_list(state: State<'_, AppState>, project_id: String) -> CommandResult<Vec<Relation>> {
+pub fn relation_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<Relation>> {
     CommandResult::from_result(state.with_project(&project_id, db::list_relations))
 }
 
@@ -272,7 +312,7 @@ pub fn relation_list(state: State<'_, AppState>, project_id: String) -> CommandR
 /// * `type` - 关系类型。
 #[tauri::command(rename_all = "camelCase")]
 pub fn relation_create(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     source_id: String,
     target_id: String,
@@ -298,7 +338,7 @@ pub fn relation_create(
 /// * `id` - 关系 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn relation_update(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     id: String,
     source_id: Option<String>,
@@ -317,7 +357,7 @@ pub fn relation_update(
 /// * `project_id` - 项目 id。
 /// * `id` - 关系 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn relation_delete(state: State<'_, AppState>, project_id: String, id: String) -> CommandResult<Deleted> {
+pub fn relation_delete(state: WindowState<'_>, project_id: String, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result(
         state.with_project(&project_id, |conn| db::delete_relation(conn, &id).map(|deleted_id| Deleted { deleted_id })),
     )
@@ -327,7 +367,7 @@ pub fn relation_delete(state: State<'_, AppState>, project_id: String, id: Strin
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn graph_layout_get(state: State<'_, AppState>, project_id: String) -> CommandResult<GraphLayout> {
+pub fn graph_layout_get(state: WindowState<'_>, project_id: String) -> CommandResult<GraphLayout> {
     CommandResult::from_result(state.with_project(&project_id, db::get_layout))
 }
 
@@ -338,7 +378,7 @@ pub fn graph_layout_get(state: State<'_, AppState>, project_id: String) -> Comma
 /// * `nodes` - 改动过的节点坐标。未出现的节点保持原坐标。
 #[tauri::command(rename_all = "camelCase")]
 pub fn graph_layout_save(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     viewport: Viewport,
     nodes: BTreeMap<String, NodePos>,
@@ -350,7 +390,7 @@ pub fn graph_layout_save(
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn event_list(state: State<'_, AppState>, project_id: String) -> CommandResult<Vec<StoryEvent>> {
+pub fn event_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<StoryEvent>> {
     CommandResult::from_result(state.with_project(&project_id, db::list_events))
 }
 
@@ -360,7 +400,7 @@ pub fn event_list(state: State<'_, AppState>, project_id: String) -> CommandResu
 /// * `title` - 标题。
 #[tauri::command(rename_all = "camelCase")]
 pub fn event_create(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     title: String,
     description: Option<String>,
@@ -377,7 +417,7 @@ pub fn event_create(
 /// * `id` - 事件 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn event_update(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     id: String,
     title: Option<String>,
@@ -394,7 +434,7 @@ pub fn event_update(
 /// * `project_id` - 项目 id。
 /// * `id` - 事件 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn event_delete(state: State<'_, AppState>, project_id: String, id: String) -> CommandResult<Deleted> {
+pub fn event_delete(state: WindowState<'_>, project_id: String, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result(
         state.with_project(&project_id, |conn| db::delete_event(conn, &id).map(|deleted_id| Deleted { deleted_id })),
     )
@@ -405,7 +445,7 @@ pub fn event_delete(state: State<'_, AppState>, project_id: String, id: String) 
 /// * `project_id` - 项目 id。
 /// * `ids` - 新顺序。
 #[tauri::command(rename_all = "camelCase")]
-pub fn event_reorder(state: State<'_, AppState>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<StoryEvent>> {
+pub fn event_reorder(state: WindowState<'_>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<StoryEvent>> {
     CommandResult::from_result(state.with_project(&project_id, |conn| db::reorder_events(conn, &ids)))
 }
 
@@ -413,7 +453,7 @@ pub fn event_reorder(state: State<'_, AppState>, project_id: String, ids: Vec<St
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn story_arc_list(state: State<'_, AppState>, project_id: String) -> CommandResult<Vec<StoryArc>> {
+pub fn story_arc_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<StoryArc>> {
     CommandResult::from_result(state.with_project(&project_id, db::list_arcs))
 }
 
@@ -424,7 +464,7 @@ pub fn story_arc_list(state: State<'_, AppState>, project_id: String) -> Command
 /// * `kind` - 主线、支线、人物线或感情线。可省略。
 #[tauri::command(rename_all = "camelCase")]
 pub fn story_arc_create(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     title: String,
     kind: Option<String>,
@@ -440,7 +480,7 @@ pub fn story_arc_create(
 /// * `id` - 故事线 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn story_arc_update(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     id: String,
     title: Option<String>,
@@ -456,7 +496,7 @@ pub fn story_arc_update(
 /// * `project_id` - 项目 id。
 /// * `id` - 故事线 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn story_arc_delete(state: State<'_, AppState>, project_id: String, id: String) -> CommandResult<Deleted> {
+pub fn story_arc_delete(state: WindowState<'_>, project_id: String, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result(
         state.with_project(&project_id, |conn| db::delete_arc(conn, &id).map(|deleted_id| Deleted { deleted_id })),
     )
@@ -464,7 +504,7 @@ pub fn story_arc_delete(state: State<'_, AppState>, project_id: String, id: Stri
 
 /// 调整故事线列表顺序。
 #[tauri::command(rename_all = "camelCase")]
-pub fn story_arc_reorder(state: State<'_, AppState>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<StoryArc>> {
+pub fn story_arc_reorder(state: WindowState<'_>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<StoryArc>> {
     CommandResult::from_result(state.with_project(&project_id, |conn| db::reorder_arcs(conn, &ids)))
 }
 
@@ -475,7 +515,7 @@ pub fn story_arc_reorder(state: State<'_, AppState>, project_id: String, ids: Ve
 /// * `event_ids` - 新顺序。
 #[tauri::command(rename_all = "camelCase")]
 pub fn story_arc_set_events(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     id: String,
     event_ids: Vec<String>,
@@ -487,7 +527,7 @@ pub fn story_arc_set_events(
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn chapter_list(state: State<'_, AppState>, project_id: String) -> CommandResult<Vec<Chapter>> {
+pub fn chapter_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<Chapter>> {
     CommandResult::from_result(state.with_project(&project_id, db::list_chapters))
 }
 
@@ -497,14 +537,15 @@ pub fn chapter_list(state: State<'_, AppState>, project_id: String) -> CommandRe
 /// * `title` - 标题。
 #[tauri::command(rename_all = "camelCase")]
 pub fn chapter_create(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
+    story_date: Option<String>,
     project_id: String,
     title: String,
     status: Option<String>,
     summary: Option<String>,
     content: Option<String>,
 ) -> CommandResult<Chapter> {
-    let input = ChapterInput { title: Some(title), status, summary, content, ..ChapterInput::default() };
+    let input = ChapterInput { title: Some(title), status, summary, content, story_date, ..ChapterInput::default() };
     CommandResult::from_result(state.with_project(&project_id, |conn| db::create_chapter(conn, input)))
 }
 
@@ -514,7 +555,8 @@ pub fn chapter_create(
 /// * `id` - 章节 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn chapter_update(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
+    story_date: Option<String>,
     project_id: String,
     id: String,
     title: Option<String>,
@@ -524,7 +566,7 @@ pub fn chapter_update(
     character_ids: Option<Vec<String>>,
     event_ids: Option<Vec<String>>,
 ) -> CommandResult<Chapter> {
-    let input = ChapterInput { title, status, summary, content, character_ids, event_ids };
+    let input = ChapterInput { title, status, summary, content, story_date, character_ids, event_ids };
     CommandResult::from_result(state.with_project(&project_id, |conn| db::update_chapter(conn, &id, input)))
 }
 
@@ -533,7 +575,7 @@ pub fn chapter_update(
 /// * `project_id` - 项目 id。
 /// * `id` - 章节 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn chapter_delete(state: State<'_, AppState>, project_id: String, id: String) -> CommandResult<Deleted> {
+pub fn chapter_delete(state: WindowState<'_>, project_id: String, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result(
         state.with_project(&project_id, |conn| db::delete_chapter(conn, &id).map(|deleted_id| Deleted { deleted_id })),
     )
@@ -544,7 +586,7 @@ pub fn chapter_delete(state: State<'_, AppState>, project_id: String, id: String
 /// * `project_id` - 项目 id。
 /// * `ids` - 新的叙述顺序。
 #[tauri::command(rename_all = "camelCase")]
-pub fn chapter_reorder(state: State<'_, AppState>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<Chapter>> {
+pub fn chapter_reorder(state: WindowState<'_>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<Chapter>> {
     CommandResult::from_result(state.with_project(&project_id, |conn| db::reorder_chapters(conn, &ids)))
 }
 
@@ -553,7 +595,7 @@ pub fn chapter_reorder(state: State<'_, AppState>, project_id: String, ids: Vec<
 /// * `project_id` - 项目 id。
 /// * `chapter_id` - 章节 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn scene_list(state: State<'_, AppState>, project_id: String, chapter_id: String) -> CommandResult<Vec<Scene>> {
+pub fn scene_list(state: WindowState<'_>, project_id: String, chapter_id: String) -> CommandResult<Vec<Scene>> {
     CommandResult::from_result(state.with_project(&project_id, |conn| db::list_scenes(conn, &chapter_id)))
 }
 
@@ -564,14 +606,15 @@ pub fn scene_list(state: State<'_, AppState>, project_id: String, chapter_id: St
 /// * `title` - 标题。
 #[tauri::command(rename_all = "camelCase")]
 pub fn scene_create(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
+    story_date: Option<String>,
     project_id: String,
     chapter_id: String,
     title: String,
     summary: Option<String>,
     story_time: Option<String>,
 ) -> CommandResult<Scene> {
-    let input = SceneInput { chapter_id: Some(chapter_id), title: Some(title), summary, story_time };
+    let input = SceneInput { chapter_id: Some(chapter_id), title: Some(title), summary, story_time, story_date };
     CommandResult::from_result(state.with_project(&project_id, |conn| db::create_scene(conn, input)))
 }
 
@@ -581,14 +624,15 @@ pub fn scene_create(
 /// * `id` - 场景 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn scene_update(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
+    story_date: Option<String>,
     project_id: String,
     id: String,
     title: Option<String>,
     summary: Option<String>,
     story_time: Option<String>,
 ) -> CommandResult<Scene> {
-    let input = SceneInput { title, summary, story_time, ..SceneInput::default() };
+    let input = SceneInput { title, summary, story_time, story_date, ..SceneInput::default() };
     CommandResult::from_result(state.with_project(&project_id, |conn| db::update_scene(conn, &id, input)))
 }
 
@@ -597,7 +641,7 @@ pub fn scene_update(
 /// * `project_id` - 项目 id。
 /// * `id` - 场景 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn scene_delete(state: State<'_, AppState>, project_id: String, id: String) -> CommandResult<Deleted> {
+pub fn scene_delete(state: WindowState<'_>, project_id: String, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result(
         state.with_project(&project_id, |conn| db::delete_scene(conn, &id).map(|deleted_id| Deleted { deleted_id })),
     )
@@ -610,7 +654,7 @@ pub fn scene_delete(state: State<'_, AppState>, project_id: String, id: String) 
 /// * `ids` - 新的顺序。
 #[tauri::command(rename_all = "camelCase")]
 pub fn scene_reorder(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     chapter_id: String,
     ids: Vec<String>,
@@ -622,7 +666,7 @@ pub fn scene_reorder(
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn note_list(state: State<'_, AppState>, project_id: String) -> CommandResult<Vec<Note>> {
+pub fn note_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<Note>> {
     CommandResult::from_result(state.with_project(&project_id, db::list_notes))
 }
 
@@ -632,7 +676,7 @@ pub fn note_list(state: State<'_, AppState>, project_id: String) -> CommandResul
 /// * `title` - 标题。
 #[tauri::command(rename_all = "camelCase")]
 pub fn note_create(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     title: String,
     content: Option<String>,
@@ -648,7 +692,7 @@ pub fn note_create(
 /// * `id` - 笔记 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn note_update(
-    state: State<'_, AppState>,
+    state: WindowState<'_>,
     project_id: String,
     id: String,
     title: Option<String>,
@@ -664,7 +708,7 @@ pub fn note_update(
 /// * `project_id` - 项目 id。
 /// * `id` - 笔记 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn note_delete(state: State<'_, AppState>, project_id: String, id: String) -> CommandResult<Deleted> {
+pub fn note_delete(state: WindowState<'_>, project_id: String, id: String) -> CommandResult<Deleted> {
     CommandResult::from_result(
         state.with_project(&project_id, |conn| db::delete_note(conn, &id).map(|deleted_id| Deleted { deleted_id })),
     )
@@ -672,7 +716,7 @@ pub fn note_delete(state: State<'_, AppState>, project_id: String, id: String) -
 
 /// 重排笔记。
 #[tauri::command(rename_all = "camelCase")]
-pub fn note_reorder(state: State<'_, AppState>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<Note>> {
+pub fn note_reorder(state: WindowState<'_>, project_id: String, ids: Vec<String>) -> CommandResult<Vec<Note>> {
     CommandResult::from_result(state.with_project(&project_id, |conn| db::reorder_notes(conn, &ids)))
 }
 
@@ -681,7 +725,7 @@ pub fn note_reorder(state: State<'_, AppState>, project_id: String, ids: Vec<Str
 /// * `project_id` - 项目 id。
 /// * `query` - 关键字。空白时返回空数组。
 #[tauri::command(rename_all = "camelCase")]
-pub fn search_query(state: State<'_, AppState>, project_id: String, query: String) -> CommandResult<Vec<SearchHit>> {
+pub fn search_query(state: WindowState<'_>, project_id: String, query: String) -> CommandResult<Vec<SearchHit>> {
     CommandResult::from_result(state.with_project(&project_id, |conn| db::search(conn, &query)))
 }
 
@@ -691,30 +735,18 @@ pub fn search_query(state: State<'_, AppState>, project_id: String, query: Strin
 ///
 /// 返回快照时间和路径。
 #[tauri::command(rename_all = "camelCase")]
-pub fn backup_create(state: State<'_, AppState>, project_id: String) -> CommandResult<Snapshot> {
-    CommandResult::from_result(state.create_backup(&project_id))
+pub fn backup_create(state: WindowState<'_>, project_id: String) -> CommandResult<Snapshot> {
+    CommandResult::from_result(state.app.check_owner(state.label, &project_id)
+        .and_then(|_| state.app.create_backup(&project_id)))
 }
 
 /// 列出项目的快照，最多 10 条，新的在前。
 ///
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
-pub fn backup_list(state: State<'_, AppState>, project_id: String) -> CommandResult<Vec<Snapshot>> {
-    CommandResult::from_result(state.list_backups(&project_id))
-}
-
-/// 先改项目库，再改应用库。两把锁不会同时拿着。
-fn update_open_project(
-    state: &AppState,
-    id: &str,
-    name: Option<&str>,
-    description: Option<&str>,
-) -> Result<ProjectSummary, crate::error::ApiError> {
-    state.ensure_open(id)?;
-    let app = state.app.lock().map_err(|_| crate::error::ApiError::storage())?;
-    let guard = state.open.lock().map_err(|_| crate::error::ApiError::storage())?;
-    let open = guard.as_ref().ok_or_else(crate::error::ApiError::not_found)?;
-    db::update_project(&app, &open.conn, id, name, description)
+pub fn backup_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<Snapshot>> {
+    CommandResult::from_result(state.app.check_owner(state.label, &project_id)
+        .and_then(|_| state.app.list_backups(&project_id)))
 }
 
 /// 用快照替换项目库。失败时当前项目保持原样。
@@ -723,9 +755,18 @@ fn update_open_project(
 /// * `snapshot_at` - 快照时间。
 #[tauri::command(rename_all = "camelCase")]
 pub fn backup_restore(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     project_id: String,
     snapshot_at: String,
 ) -> CommandResult<ProjectSummary> {
-    CommandResult::from_result(state.restore_backup(&project_id, &snapshot_at))
+    let result = state.restore_backup(window.label(), &project_id, &snapshot_at);
+    if let Ok(summary) = &result {
+        if state.owner(&project_id).as_deref() == Some(window.label()) {
+            crate::windows::opened(&window, summary);
+        } else {
+            crate::windows::refresh(window.app_handle());
+        }
+    }
+    CommandResult::from_result(result)
 }

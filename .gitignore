@@ -4,6 +4,7 @@ node_modules/
 Frontend/node_modules/
 dist/
 Frontend/dist/
+Frontend/artifacts/
 target/
 **/src-tauri/target/
 .idea/

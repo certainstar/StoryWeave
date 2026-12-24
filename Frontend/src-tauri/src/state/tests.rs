@@ -1,0 +1,348 @@
+use super::*;
+use crate::models::{EventParticipant, NodePos, Viewport};
+use std::sync::Barrier;
+use std::thread;
+
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn start(&self) -> AppState {
+        let conn = db::connect(&app_db_path(&self.0)).unwrap();
+        db::migrate_app(&conn).unwrap();
+        AppState::new(conn, self.0.clone())
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn create(state: &AppState) -> String {
+    db::create_project(
+        &state.app.lock().unwrap(),
+        &db::project_dir(&state.data_dir),
+        "同名小说",
+        "",
+    )
+    .unwrap()
+    .id
+}
+
+fn write(state: &AppState, id: &str, title: &str) {
+    state
+        .with_project(id, |conn| {
+            db::create_note(
+                conn,
+                db::NoteInput {
+                    title: Some(title.into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+}
+
+fn titles(state: &AppState, id: &str) -> Vec<String> {
+    state
+        .with_project(id, db::list_notes)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.title)
+        .collect()
+}
+
+#[test]
+fn claim_switch_and_delete_are_exclusive() {
+    let root = Workspace::new();
+    let state = root.start();
+    let a = create(&state);
+    let b = create(&state);
+    assert!(state.with_project(&a, db::list_notes).is_err());
+    let start = Barrier::new(2);
+    let claim = |label| {
+        start.wait();
+        state.claim(label, &a).unwrap()
+    };
+    let (left, right) = thread::scope(|s| {
+        let left = s.spawn(|| claim("left"));
+        let right = claim("right");
+        (left.join().unwrap(), right)
+    });
+    let owner = state.owner(&a).unwrap();
+    let other = if owner == "left" { "right" } else { "left" };
+    assert_eq!(left.is_none(), owner == "left");
+    assert_eq!(right.is_none(), owner == "right");
+    assert_eq!(left.or(right), Some(owner.clone()));
+    assert_eq!(state.claim(&owner, &a).unwrap(), None);
+    state.claim(other, &b).unwrap();
+    assert_eq!(state.claim(other, &a).unwrap(), Some(owner.clone()));
+    assert!(state.claim(other, "missing").is_err());
+    state.check_owner(other, &b).unwrap();
+    assert!(state.check_owner(other, &a).is_err());
+    assert!(state.with_owned_project(other, &a, db::list_notes).is_err());
+    assert_eq!(
+        state.delete(other, &a).unwrap_err().reason,
+        Some("PROJECT_IN_USE")
+    );
+    state.release(&owner).unwrap();
+    state.release(&owner).unwrap();
+    state.claim(other, &a).unwrap();
+    assert!(state.owner(&b).is_none());
+    assert!(state.with_project(&b, db::list_notes).is_err());
+    state.delete(other, &b).unwrap();
+    state.check_owner(other, &a).unwrap();
+    state.delete(other, &a).unwrap();
+    assert!(state.owner(&a).is_none());
+    assert!(state.claim("new", &a).is_err());
+}
+
+#[test]
+fn same_name_projects_allow_parallel_writes_and_reopen_independently() {
+    let root = Workspace::new();
+    let state = root.start();
+    let a = create(&state);
+    let b = create(&state);
+    state.claim("left", &a).unwrap();
+    state.claim("right", &b).unwrap();
+    for n in 0..2 {
+        write(&state, &a, &format!("左{n}"));
+        write(&state, &b, &format!("右{n}"));
+    }
+    let barrier = Barrier::new(2);
+    let edit = |label: &str, id: &str, prefix: &str| {
+        state
+            .with_owned_project(label, id, |conn| {
+                // 两个回调必须可以同时进入，回调中还可以按锁序更新应用库。
+                barrier.wait();
+                let app = state.app.lock().unwrap();
+                db::update_project(&app, conn, id, None, Some(prefix))
+            })
+            .unwrap();
+        for n in 2..10 {
+            write(&state, id, &format!("{prefix}{n}"));
+        }
+    };
+    thread::scope(|s| {
+        s.spawn(|| edit("left", &a, "左"));
+        s.spawn(|| edit("right", &b, "右"));
+    });
+    state.release("left").unwrap();
+    write(&state, &b, "右10");
+    state.release("right").unwrap();
+    db::mark_clean(&state.app.lock().unwrap()).unwrap();
+    drop(state);
+    let state = root.start();
+    assert!(state.take_previous_clean().unwrap());
+    for (id, prefix, count) in [(&b, "右", 11), (&a, "左", 10)] {
+        state.claim("reopened", id).unwrap();
+        assert_eq!(
+            titles(&state, id),
+            (0..count)
+                .map(|n| format!("{prefix}{n}"))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            db::get_project(&state.app.lock().unwrap(), id)
+                .unwrap()
+                .description,
+            prefix
+        );
+    }
+}
+
+#[test]
+fn snapshots_validate_project_identity_and_preserve_other_windows() {
+    let root = Workspace::new();
+    let state = root.start();
+    let a = create(&state);
+    let b = create(&state);
+    state.claim("left", &a).unwrap();
+    state.claim("right", &b).unwrap();
+    write(&state, &a, "初稿");
+    write(&state, &b, "另一部");
+    let first = state.create_backup(&a).unwrap();
+    let other = state.create_backup(&b).unwrap();
+    write(&state, &a, "续写");
+    let second = state.create_backup(&a).unwrap();
+    assert_ne!(first.snapshot_at, second.snapshot_at);
+    assert_eq!(state.list_backups(&a).unwrap().len(), 2);
+    assert_eq!(state.list_backups(&b).unwrap().len(), 1);
+    assert!(state
+        .restore_backup("right", &a, &first.snapshot_at)
+        .is_err());
+    let dir = db::backup_dir(&root.0, &a);
+    fs::copy(&other.path, dir.join("wrong.sqlite")).unwrap();
+    fs::write(dir.join("broken.sqlite"), b"broken").unwrap();
+    for stamp in ["wrong", "broken", "../other"] {
+        assert_eq!(
+            state.restore_backup("left", &a, stamp).unwrap_err().code,
+            "BACKUP_ERROR"
+        );
+    }
+    assert_eq!(titles(&state, &a), ["初稿", "续写"]);
+    state
+        .restore_backup("left", &a, &first.snapshot_at)
+        .unwrap();
+    state.check_owner("left", &a).unwrap();
+    assert_eq!(titles(&state, &a), ["初稿"]);
+    state.release("left").unwrap();
+    state
+        .restore_backup("startup", &a, &second.snapshot_at)
+        .unwrap();
+    assert!(state.owner(&a).is_none());
+    state.check_owner("right", &b).unwrap();
+    assert_eq!(titles(&state, &b), ["另一部"]);
+    state.claim("startup", &a).unwrap();
+    assert_eq!(titles(&state, &a), ["初稿", "续写"]);
+    for _ in 0..12 {
+        let snapshot = state.create_backup(&b).unwrap();
+        assert_eq!(
+            state.list_backups(&b).unwrap()[0].snapshot_at,
+            snapshot.snapshot_at
+        );
+    }
+    assert_eq!(state.list_backups(&b).unwrap().len(), 10);
+    assert!(Path::new(&first.path).is_file());
+}
+
+#[test]
+fn recovery_only_offers_projects_open_at_crash_once_each() {
+    let root = Workspace::new();
+    let state = root.start();
+    let a = create(&state);
+    let b = create(&state);
+    let closed = create(&state);
+    for (label, id) in [("one", &a), ("two", &b), ("closed", &closed)] {
+        state.claim(label, id).unwrap();
+        state.create_backup(id).unwrap();
+    }
+    state.release("closed").unwrap();
+    drop(state);
+    let state = root.start();
+    let next = || {
+        state
+            .recovery(state.take_previous_clean().unwrap())
+            .unwrap()
+    };
+    let mut ids = [next().project_id.unwrap(), next().project_id.unwrap()];
+    ids.sort();
+    let mut expected = [a, b];
+    expected.sort();
+    assert_eq!(ids, expected);
+    assert!(!next().needed);
+}
+
+#[test]
+fn kr2_full_story_survives_close_and_restart() {
+    let root = Workspace::new();
+    let state = root.start();
+    let id = create(&state);
+    state.claim("editor", &id).unwrap();
+    let body = "# 渡口\n\n他留下了一封**没有署名**的信。\n";
+    let (a, b, arrival, departure) = state
+        .with_project(&id, |conn| {
+            let character = |name: &str| {
+                db::create_character(
+                    conn,
+                    db::CharacterInput {
+                        name: Some(name.into()),
+                        background: Some("摆渡人".into()),
+                        ..Default::default()
+                    },
+                )
+            };
+            let a = character("甲")?.id;
+            let b = character("乙")?.id;
+            db::create_relation(
+                conn,
+                db::RelationInput {
+                    source_id: Some(a.clone()),
+                    target_id: Some(b.clone()),
+                    r#type: Some("同门".into()),
+                    ..Default::default()
+                },
+            )?;
+            db::save_layout(
+                conn,
+                Viewport {
+                    x: 12.0,
+                    y: -2.0,
+                    zoom: 1.25,
+                },
+                [(a.clone(), NodePos { x: -30.0, y: 88.5 })].into(),
+            )?;
+            let event = |title: &str| {
+                db::create_event(
+                    conn,
+                    db::EventInput {
+                        title: Some(title.into()),
+                        participants: Some(vec![EventParticipant {
+                            character_id: a.clone(),
+                            role: "在场".into(),
+                        }]),
+                        ..Default::default()
+                    },
+                )
+            };
+            let departure = event("离开")?.id;
+            let arrival = event("抵达")?.id;
+            db::reorder_events(conn, &[arrival.clone(), departure.clone()])?;
+            let chapter = db::create_chapter(
+                conn,
+                db::ChapterInput {
+                    title: Some("第一章".into()),
+                    ..Default::default()
+                },
+            )?;
+            db::update_chapter(
+                conn,
+                &chapter.id,
+                db::ChapterInput {
+                    content: Some(body.into()),
+                    character_ids: Some(vec![a.clone()]),
+                    event_ids: Some(vec![arrival.clone()]),
+                    ..Default::default()
+                },
+            )?;
+            Ok((a, b, arrival, departure))
+        })
+        .unwrap();
+    state.release("editor").unwrap();
+    db::mark_clean(&state.app.lock().unwrap()).unwrap();
+    drop(state);
+    let state = root.start();
+    state.claim("new", &id).unwrap();
+    state
+        .with_project(&id, |conn| {
+            let people = db::list_characters(conn)?;
+            assert_eq!(people.len(), 2);
+            let person = people.iter().find(|p| p.id == a).unwrap();
+            assert_eq!(person.name, "甲");
+            assert_eq!(person.background, "摆渡人");
+            let relations = db::list_relations(conn)?;
+            assert_eq!(relations[0].source_id, a);
+            assert_eq!(relations[0].target_id, b);
+            assert_eq!(relations[0].r#type, "同门");
+            let layout = db::get_layout(conn)?;
+            assert_eq!(layout.viewport.zoom, 1.25);
+            assert_eq!((layout.nodes[&a].x, layout.nodes[&a].y), (-30.0, 88.5));
+            let events = db::list_events(conn)?;
+            assert_eq!(events[0].id, arrival);
+            assert_eq!(events[1].id, departure);
+            assert_eq!(events[0].participants[0].character_id, a);
+            let chapters = db::list_chapters(conn)?;
+            assert_eq!(chapters[0].content, body);
+            assert_eq!(chapters[0].character_ids, [a]);
+            assert_eq!(chapters[0].event_ids, [arrival]);
+            Ok(())
+        })
+        .unwrap();
+}

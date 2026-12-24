@@ -3,7 +3,7 @@
 use super::events::get_event;
 use super::guards::{delete_row, require_character};
 use super::inputs::ChapterInput;
-use super::support::{new_id, next_sort, now, storage};
+use super::support::{checked_date, new_id, next_sort, now, storage};
 use super::vocab_ext::{ensure_label, CAT_CHAPTER_STATUS};
 use crate::domain::{require_name, require_vocab_label, require_permutation, require_unique};
 use crate::error::ApiError;
@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 pub fn list_chapters(conn: &Connection) -> Result<Vec<Chapter>, ApiError> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, title, status, summary, content, sort_order, created_at, updated_at
+            "SELECT id, title, status, summary, content, sort_order, created_at, updated_at, story_date
              FROM chapters ORDER BY sort_order, title",
         )
         .map_err(storage)?;
@@ -25,6 +25,7 @@ pub fn list_chapters(conn: &Connection) -> Result<Vec<Chapter>, ApiError> {
                 status: row.get(2)?,
                 summary: row.get(3)?,
                 content: row.get(4)?,
+                story_date: row.get(8)?,
                 sort_order: row.get(5)?,
                 character_ids: Vec::new(),
                 event_ids: Vec::new(),
@@ -48,8 +49,8 @@ pub fn create_chapter(conn: &Connection, input: ChapterInput) -> Result<Chapter,
     let id = new_id();
     let sort_order = next_sort(conn, "chapters")?;
     conn.execute(
-        "INSERT INTO chapters (id, title, status, summary, content, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        "INSERT INTO chapters (id, title, status, summary, content, sort_order, created_at, updated_at, story_date)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
         params![
             id,
             title,
@@ -57,7 +58,8 @@ pub fn create_chapter(conn: &Connection, input: ChapterInput) -> Result<Chapter,
             input.summary.unwrap_or_default(),
             input.content.unwrap_or_default(),
             sort_order,
-            stamp
+            stamp,
+            checked_date(input.story_date, None)?
         ],
     )
     .map_err(storage)?;
@@ -77,6 +79,7 @@ pub fn update_chapter(conn: &Connection, id: &str, input: ChapterInput) -> Resul
     };
     let summary = input.summary.unwrap_or(current.summary);
     let content = input.content.unwrap_or(current.content);
+    let story_date = checked_date(input.story_date, current.story_date)?;
     let character_ids = input.character_ids.unwrap_or(current.character_ids);
     let event_ids = input.event_ids.unwrap_or(current.event_ids);
     require_unique(&character_ids)?;
@@ -90,8 +93,8 @@ pub fn update_chapter(conn: &Connection, id: &str, input: ChapterInput) -> Resul
     let tx = conn.unchecked_transaction().map_err(storage)?;
     let changed = tx
         .execute(
-            "UPDATE chapters SET title = ?1, status = ?2, summary = ?3, content = ?4, updated_at = ?5 WHERE id = ?6",
-            params![title, status, summary, content, now(), id],
+            "UPDATE chapters SET title = ?1, status = ?2, summary = ?3, content = ?4, updated_at = ?5, story_date = ?6 WHERE id = ?7",
+            params![title, status, summary, content, now(), story_date, id],
         )
         .map_err(storage)?;
     if changed == 0 {
@@ -127,7 +130,7 @@ pub fn reorder_chapters(conn: &Connection, ids: &[String]) -> Result<Vec<Chapter
 pub(crate) fn get_chapter(conn: &Connection, id: &str) -> Result<Chapter, ApiError> {
     let mut chapter = conn
         .query_row(
-            "SELECT id, title, status, summary, content, sort_order, created_at, updated_at FROM chapters WHERE id = ?1",
+            "SELECT id, title, status, summary, content, sort_order, created_at, updated_at, story_date FROM chapters WHERE id = ?1",
             [id],
             |row| {
                 Ok(Chapter {
@@ -136,6 +139,7 @@ pub(crate) fn get_chapter(conn: &Connection, id: &str) -> Result<Chapter, ApiErr
                     status: row.get(2)?,
                     summary: row.get(3)?,
                     content: row.get(4)?,
+                    story_date: row.get(8)?,
                     sort_order: row.get(5)?,
                     character_ids: Vec::new(),
                     event_ids: Vec::new(),

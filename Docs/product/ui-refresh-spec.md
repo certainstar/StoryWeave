@@ -1,4 +1,6 @@
-# 墨织 UI 大改版 — UX / 功能 Spec
+# 墨织桌面工作台交互规范
+
+> 2026-12-24 · 配套[界面需求](ui-refresh-prd.md)。以下为复验步骤，实际验证范围见 [OKR](../OKR.md) 和[写作验收](../Editor.md)。
 
 ## 1. 组件清单
 
@@ -6,7 +8,10 @@
 |------|------|------|
 | FeedbackHost | `Frontend/src/components/ui/FeedbackHost.vue` | Toast + Modal |
 | UiTooltip | `Frontend/src/components/ui/UiTooltip.vue` | 悬停说明 |
-| UiPopconfirm | `Frontend/src/components/ui/UiPopconfirm.vue` | 危险确认 |
+| SaveStatus | `Frontend/src/features/shell/SaveStatus.vue` | 固定宽度保存反馈与失败重试 |
+| WorkspaceMenu | `Frontend/src/features/shell/WorkspaceMenu.vue` | 分页面右键菜单 |
+| ChapterEditor | `Frontend/src/features/chapters/ChapterEditor.vue` | 写作、改稿和人物卡 |
+| NovelBookReader | `Frontend/src/features/chapters/NovelBookReader.vue` | 翻阅、目录和书签 |
 | VocabField | `Frontend/src/components/ui/VocabField.vue` | 预设 + 自定义 |
 | SettingsLayout | `Frontend/src/features/settings/SettingsLayout.vue` | 全屏设置壳 |
 | RelationCreateModal | `Frontend/src/features/graph/RelationCreateModal.vue` | 新建关系 |
@@ -30,11 +35,12 @@
 顶栏 [返回] 墨织 · {项目名}                    [状态]
 ├─ 主题（网格 5 卡）
 ├─ 离开页面（单选）
-├─ 数据位置（路径 + 复制 + 打开文件夹）
-├─ 快照（本地时间 + 相对 + Popconfirm 恢复）
+├─ 项目数据（路径与复制；桌面版另有 JSON 导出、系统最近项目书名开关）
+├─ 快照（本机时间、手动创建和恢复确认）
 ├─ 快捷键（只读表）
 ├─ 插件
-└─ 危险操作（删除项目 + Popconfirm）
+├─ 模型（说明，无调用入口）
+└─ 危险操作（确认删除当前项目及本机快照）
 ```
 
 ## 4. 交互状态
@@ -53,7 +59,7 @@
 - 展示：`YYYY-MM-DD HH:mm:ss`（本地时区）
 - 副文案：相对时间（如「3 天前」）
 
-## 6. 验收用例（映射用户 13 条）
+## 6. 验收用例
 
 | # | 用例 | 步骤 | 期望 |
 |---|------|------|------|
@@ -62,20 +68,29 @@
 | 3 | 主题预览 | 打开设置主题区 | 5 张 preview 图，非纯色渐变条 |
 | 4 | 快照时间 | 做快照 | 列表为本地时间，无 `T033154Z` 原串 |
 | 5 | 事件排序 | 拖拽与上移下移 | 刷新后顺序不变 |
-| 6 | 全屏设置 | Alt+8 或点设置 | 无左导航、无 Inspector |
-| 7 | 快捷键说明 | 设置内快捷键区 | 与 Alt+1…8 一致 |
+| 6 | 独立设置页 | 点顶栏齿轮 | 无左导航、无详情侧栏 |
+| 7 | 快捷键说明 | 设置内快捷键区 | 输入控件外 Alt+1…8 切换视图，Alt+8 进入翻阅 |
 | 8 | 脉络动效 | 切换时间线/故事线 | 有 stagger；系统减少动效时关闭 |
-| 9 | Popconfirm | 恢复快照 | 无 `window.confirm` |
+| 9 | 快照确认 | 恢复快照 | 明确提示替换当前内容，取消不执行 |
 | 10 | 无丑描线 | 鼠标点选时间线项 | 无外圈 outline；Tab 仍可聚焦 |
 | 11 | 新建关系 | 关系图点建立 | 居中 Modal，纵向表单 |
 | 12 | 图标 | 侧栏/时间线上移 | 图标+aria-label |
 | 13 | 自定义类型 | 关系类型选自定义输入新词 | 保存成功，Inspector 显示 |
+| 14 | 低打扰保存 | 在 960 和 1280 px 反复输入、停顿、重试 | 搜索框和顶栏按钮不位移；慢写开始前不转圈 |
+| 15 | 详情独立 | 编辑甲章时右键乙章 | 详情显示乙章，编辑和保存仍指向甲章 |
+| 16 | 退出全屏 | 选中文字，进入全屏，打开查找，连续按两次 Esc | 先关闭面板再退出，保留选区和滚动位置，无悬空退出提示 |
+| 17 | 人物辅助 | 在正文边缘的两个人名之间移动，点「固定」，再点「查看档案」 | 浮卡在编辑器外层显示，不被正文区域裁切；卡片匹配当前人物，固定与查档不改变正文或当前章节 |
+| 18 | 翻阅 | 进入「08 翻阅」，打开封面、跳转到含 Markdown 的旧章节、添加书签 | 封面不重复显示「翻阅」；旧稿仍按原有格式排版，可从书签跳转到相应页 |
+| 19 | 新建菜单 | 在窄窗口和窗口边缘展开「新建」 | 菜单不被工作区边界裁切，各项可操作 |
+| 20 | 单栏纯文本 | 在「06 章节」打开含 `**林默**` 的旧稿，在别处输入并保存后重开 | 星号按普通文字显示并原样保留；无格式快捷工具、右侧预览或眼睛开关 |
+| 21 | 搜索插入 | 搜索姓名、别名和本章场景标题；分别点击结果、用上下方向键选择并回车 | 有选区时替换选中文字，否则插入到光标处；只写入所选文字，不修改关联 |
+| 22 | 减少动态效果 | 分别在系统默认和减少动态效果模式下切换视图、打开面板 | 默认动效轻量，减少动态效果时非必要动画减弱或关闭，操作不受影响 |
 
 ## 7. API / 后端变更
 
-- `set_theme`：`THEME_IDS` 含 `fourgentlemen`，旧四 ID 写入时拒绝或映射
-- `relation_create/update`、`character_*`、`chapter_*`、`arc_*`：类型/状态字段改用 `require_vocab_label`
-- `vocab_list`：不变（预设列表）；自定义值存于实体字段
+- `app_set_theme`：支持五套主题，旧竹、梅、兰、菊偏好映射至四君子。
+- `relation_*`、`character_*`、`chapter_*`、`story_arc_*`：词表字段允许自定义短文本。
+- `vocab_list` 返回预设，`vocab_list_for_project` 合并项目词条，`vocab_ensure` 确保自定义值写入项目词表。完整说明见 [API](../API.md)。
 
 ## 8. 已知环境日志（非缺陷）
 

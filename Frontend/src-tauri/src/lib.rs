@@ -5,9 +5,13 @@ mod db;
 mod domain;
 mod error;
 mod models;
+mod native;
+mod package_io;
 mod plugins;
 mod state;
+mod transfer;
 mod vocab;
+mod windows;
 
 use state::{app_db_path, AppState};
 use tauri::Manager;
@@ -15,6 +19,10 @@ use tauri::Manager;
 /// 启动应用，打开应用库，并注册全部命令。
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            windows::second_instance(app, args);
+        }))
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -22,18 +30,25 @@ pub fn run() {
             let conn = db::connect(&db_path).map_err(|err| err.message)?;
             db::migrate_app(&conn).map_err(|err| err.message)?;
             app.manage(AppState::new(conn, data_dir));
+            windows::install(app.handle())?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                if let Some(app_state) = window.try_state::<AppState>() {
-                    if let Ok(conn) = app_state.app.lock() {
-                        let _ = db::mark_clean(&conn);
-                    }
+            if let tauri::WindowEvent::Destroyed = event {
+                if let Some(state) = window.try_state::<AppState>() {
+                    let _ = state.release(window.label());
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
+            windows::new_window,
+            windows::window_start,
+            windows::finish_close,
+            windows::system_recents,
+            package_io::project_export,
+            package_io::project_import_preview,
+            package_io::project_import_confirm,
+            package_io::project_import_cancel,
             commands::app_get_state,
             commands::app_set_theme,
             commands::app_set_leave_draft,
@@ -89,6 +104,26 @@ pub fn run() {
             commands::backup_list,
             commands::backup_restore,
         ])
-        .run(tauri::generate_context!())
-        .expect("墨织没有启动");
+        .build(tauri::generate_context!())
+        .expect("墨织没有启动")
+        .run(|app, event| match event {
+            // Cmd+Q 等应用级退出同样要经过各窗口的前端保存确认。
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                let live = app.webview_windows();
+                if !live.is_empty() {
+                    api.prevent_exit();
+                    for window in live.values() {
+                        let _ = window.close();
+                    }
+                }
+            }
+            tauri::RunEvent::Exit => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(conn) = state.app.lock() {
+                        let _ = db::mark_clean(&conn);
+                    }
+                }
+            }
+            _ => {}
+        });
 }

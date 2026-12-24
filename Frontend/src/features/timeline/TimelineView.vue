@@ -3,10 +3,12 @@ import { computed, useTemplateRef } from "vue"
 import { handleGridArrowKey } from "../../domain/gridKeyboard"
 import { useWorkspace } from "../../stores/workspace"
 import PageHead from "../shell/PageHead.vue"
+import { useWorkspaceMenu } from "../shell/workspaceContextMenu"
 import TimelineEventCard from "./TimelineEventCard.vue"
 import { useTimelineReorder } from "./useTimelineReorder"
 
 const store = useWorkspace()
+const menu = useWorkspaceMenu()
 const list = useTemplateRef("list")
 const sorted = computed(() => [...store.events].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)))
 
@@ -50,6 +52,7 @@ function onListKey(event: KeyboardEvent) {
       :selected="store.selection?.kind === 'event' && store.selection.id === event.id"
       :dragging="reorder.isDragging(event.id)"
       :drop-target="reorder.isOver(event.id)"
+      @contextmenu="menu.entity($event, 'event', event.id)"
       @select="store.select({ kind: 'event', id: event.id })"
       @handle-pointer-down="(e) => reorder.onHandlePointerDown(event.id, e)"
       @card-pointer-down="(e) => reorder.onCardPointerDown(event.id, e)"

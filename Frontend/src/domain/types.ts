@@ -3,6 +3,7 @@ export interface Character {
   id: string  // 人物ID
   name: string  // 人物名称
   aliases: string[]  // 人物别名
+  birthDate?: string | null  // 生辰，YYYY 或 YYYY-MM-DD
   role: string  // 人物角色
   appearance: string  // 人物外观
   personality: string  // 人物性格
@@ -57,13 +58,14 @@ export interface StoryArc {
   updatedAt: string  // 故事线更新时间
 }
 
-/** 章节。`content` 是 Markdown 原文。 */
+/** 章节。`content` 保存作者输入的原文。 */
 export interface Chapter {
   id: string  // 章节ID
   title: string  // 章节标题
   status: string  // 章节状态
   summary: string  // 章节摘要
   content: string  // 章节内容
+  storyDate?: string | null  // 故事日期，YYYY 或 YYYY-MM-DD
   sortOrder: number  // 章节排序
   characterIds: string[]  // 人物ID列表
   eventIds: string[]  // 事件ID列表
@@ -78,6 +80,7 @@ export interface Scene {
   title: string  // 场景标题
   summary: string  // 场景摘要
   storyTime: string | null  // 场景时间
+  storyDate?: string | null  // 独立于自由纪年 storyTime
   sortOrder: number  // 场景排序
   createdAt: string  // 场景创建时间
   updatedAt: string  // 场景更新时间
@@ -205,7 +208,7 @@ export const VIEWS = [
   { id: "graph", index: "03", label: "关系图", icon: "git-branch" as ViewIconId, blurb: "拖动节点只改变布局。布局与人物资料分开保存。" },
   { id: "arcs", index: "04", label: "故事线", icon: "layers" as ViewIconId, blurb: "故事线排列事件的叙事顺序，不改写事件本身。" },
   { id: "timeline", index: "05", label: "时间线", icon: "calendar-clock" as ViewIconId, blurb: "这里按故事内顺序排列。它不必和章节顺序相同。" },
-  { id: "chapters", index: "06", label: "章节", icon: "book-open" as ViewIconId, blurb: "正文按 Markdown 原文保存，右侧可实时预览。" },
+  { id: "chapters", index: "06", label: "章节", icon: "book-open" as ViewIconId, blurb: "点击章节写正文，右键编辑章节信息。悬停在人名上可查看人物档案。" },
   { id: "notes", index: "07", label: "笔记", icon: "sticky-note" as ViewIconId, blurb: "保存灵感、思考和未尽事宜。" },
   { id: "reader", index: "08", label: "翻阅", icon: "book-text" as ViewIconId, blurb: "全书连续阅读，按章节顺序分页翻页。" },
 ] as const

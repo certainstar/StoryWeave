@@ -45,6 +45,25 @@ pub(crate) fn blank_to_null(value: Option<String>) -> Option<String> {
     })
 }
 
+/// 日期未传时保留旧值，传空字符串时清空；不解析自由纪年。
+pub(crate) fn checked_date(
+    input: Option<String>,
+    current: Option<String>,
+) -> Result<Option<String>, ApiError> {
+    let Some(input) = input else { return Ok(current) };
+    let Some(date) = blank_to_null(Some(input)) else { return Ok(None) };
+    let valid = match date.len() {
+        4 => date.bytes().all(|b| b.is_ascii_digit()),
+        10 => chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+            .is_ok_and(|parsed| parsed.to_string() == date),
+        _ => false,
+    };
+    if !valid || date.starts_with("0000") {
+        return Err(ApiError::validation("INVALID_DATE", "请输入有效的 YYYY 或 YYYY-MM-DD 日期。"));
+    }
+    Ok(Some(date))
+}
+
 pub(crate) fn json_vec(text: &str) -> Vec<String> {
     serde_json::from_str(text).unwrap_or_default()
 }

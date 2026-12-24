@@ -1,16 +1,16 @@
 # API
 
-> 版本：v1.0  
-> 更新日期：2026-10-18  
-> 桌面版 MVP 的本机命令。字段见 [数据模型](./DataModel.md)，失败见 [错误码](./Errors.md)
+> 桌面预览 0.1.0 · 2026-12-24
+>
+> [Rust 命令](../Frontend/src-tauri/src/commands/mod.rs) · [前端适配](../Frontend/src/repositories/invoke.ts) · [数据模型](DataModel.md) · [错误码](Errors.md)
 
-这些命令不是 HTTP 接口。界面调用 Tauri 命令，由同一进程里的 Rust 执行。信封不变。页面只依赖仓库接口，不自己拼 SQL。
+这些命令不是 HTTP 接口。工作台通过 `StoryRepository` 访问作品，桌面实现调用 Tauri 命令；原生窗口和项目包操作另有专用入口。浏览器开发版使用独立的模拟仓库。
 
 命令名使用下面的蛇形名称。参数和返回值使用驼峰 JSON。
 
 ## 返回
 
-调用方始终拿到同一个信封。下面各表的「成功时」指信封里的 `data`。失败时 `error` 用 [错误码](./Errors.md)，不附带半份对象。
+业务命令和项目包命令返回以下信封。下面各表的「成功时」指 `data`。前端 `call()` 将失败转成 `ApiError`。窗口命令直接使用 `invoke()`，不经过此信封。
 
 ```ts
 type CommandResult<T> =
@@ -20,24 +20,35 @@ type CommandResult<T> =
 
 列表用数组。没有记录时返回空数组，不返回 `NOT_FOUND`。按 id 读取或修改一个已经不存在的对象，才返回 `NOT_FOUND`。
 
-界面在输入停止约 0.8 秒后调用对应的更新命令。连续输入合并成一次调用。顶栏只在 `ok: true` 之后更新保存时间。
+连续编辑按对象合并，停顿约 800 ms 后提交。同一对象的在途写入串行处理，旧响应不能结算较新的改动。顶栏区分 `idle`、`queued`、`writing`、`saved` 与 `error`，实际写入持续 400 ms 才显示慢写进度。以上为前端状态，不是命令返回字段。
 
 ## 共享类型
 
 ```ts
 type Id = string;
+type ThemeId = "paper" | "ink" | "fourgentlemen" | "mountain" | "dragon";
+type LeaveDraft = "autosave" | "prompt" | "ignore";
+
+interface Vocab {
+  characterStatus: string[];
+  relationTypes: string[];
+  relationSpans: string[];
+  arcKinds: string[];
+  chapterStatus: string[];
+}
 
 interface Character {
   id: Id;
   name: string;
   aliases: string[];
+  birthDate: string | null;
   role: string;
   appearance: string;
   personality: string;
   goal: string;
   background: string;
   notes: string;
-  status: "在场" | "离场" | "下落不明";
+  status: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,10 +57,10 @@ interface Relation {
   id: Id;
   sourceId: Id;
   targetId: Id;
-  type: "亲属" | "师徒" | "恋爱" | "合作" | "敌对" | "利用" | "同门" | "旧识" | "未知";
+  type: string;
   description: string;
   directional: boolean;
-  span: "当前" | "过去" | "未知";
+  span: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -73,7 +84,7 @@ interface StoryEvent {
 interface StoryArc {
   id: Id;
   title: string;
-  kind: "主线" | "支线" | "人物线" | "感情线";
+  kind: string;
   summary: string;
   sortOrder: number;
   eventIds: Id[];
@@ -83,8 +94,9 @@ interface StoryArc {
 
 interface Chapter {
   id: Id;
+  storyDate: string | null;
   title: string;
-  status: "构思中" | "草稿" | "修订中" | "完成";
+  status: string;
   summary: string;
   content: string;
   sortOrder: number;
@@ -96,6 +108,7 @@ interface Chapter {
 
 interface Scene {
   id: Id;
+  storyDate: string | null;
   chapterId: Id;
   title: string;
   summary: string;
@@ -110,6 +123,7 @@ interface Note {
   title: string;
   content: string;
   tags: string[];
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -130,9 +144,9 @@ interface ProjectSummary {
 }
 ```
 
-`path` 只出现在项目摘要和设置里。它是作者要找的项目文件，不写进普通错误信息。
+项目摘要的 `path` 指向项目库，快照返回值的 `path` 指向快照文件。这些本机路径不属于 JSON 项目包。
 
-创建类命令的名称类字段必填，其余字段可以省略，省略时用空字符串、空数组或数据模型里的默认值。服务端生成 `id` 和时间，调用方传入的 `id` 一律忽略。
+创建所需字段由各命令定义。桌面端由 Rust 生成 ID 和时间。项目读写还需通过调用窗口归属检查；窗口身份来自 Tauri，不是前端参数。
 
 ## 应用
 
@@ -140,10 +154,16 @@ interface ProjectSummary {
 
 | 命令 | 参数 | 成功时 |
 | --- | --- | --- |
-| `app_get_state` | 无 | `{ theme: "paper" \| "ink", recent: ProjectSummary[], recovery: { needed: boolean, projectId: string \| null, snapshotAt: string \| null } }` |
+| `app_get_state` | 无 | `{ theme: ThemeId, leaveDraft: LeaveDraft, recent: ProjectSummary[], recovery: { needed: boolean, projectId: string \| null, snapshotAt: string \| null } }` |
 | `app_set_theme` | `{ theme }` | `{ theme }` |
+| `app_set_leave_draft` | `{ leaveDraft }` | `{ leaveDraft }` |
 | `app_dismiss_recovery` | `{ projectId, snapshotAt }` | `{ dismissed: true }` |
 | `plugin_list` | 无 | `{ id: string, name: string }[]` |
+| `vocab_list` | 无 | `Vocab`，全局预设 |
+| `vocab_list_for_project` | `{ projectId }` | `Vocab`，预设与项目自定义合并 |
+| `vocab_ensure` | `{ projectId, category, label }` | `Vocab`，确保词条存在后返回最新列表 |
+
+`category` 使用 `character_status`、`relation_types`、`relation_spans`、`arc_kinds` 或 `chapter_status`，与返回对象的驼峰键不同。标签去除两端空白后应为 1–16 个字符。
 
 `recovery.needed` 为真时，界面询问是否恢复 `projectId` 的这份 `snapshotAt`。作者拒绝则调用 `app_dismiss_recovery`，同一份快照不再重复询问。`plugin_list` 只返回已经注册的进程内插件名称。
 
@@ -156,8 +176,15 @@ interface ProjectSummary {
 | `project_open` | `{ id }` | `ProjectSummary` |
 | `project_update` | `{ id, name?, description? }` | `ProjectSummary` |
 | `project_close` | `{ id }` | `{ closed: true }` |
+| `project_delete` | `{ id }` | `{ deletedId }`，删除登记、项目库及快照目录 |
 
 `project_create` 的名称为空白时返回 `VALIDATION_ERROR` / `EMPTY_NAME`。
+
+桌面版 `project_open` 从调用窗口获取归属。项目已在其他窗口打开时聚焦原窗口并返回 `VALIDATION_ERROR / ALREADY_OPEN`，调用方不切换路由。`project_close` 仅释放自己的项目，`project_delete` 拒绝删除其他窗口持有的项目。普通项目命令按窗口和项目 ID 一起校验。
+
+[窗口命令](../Frontend/src-tauri/src/windows.rs)直接调用 Tauri：`new_window({ id? })` 打开窗口或聚焦已有项目；`window_start()` 一次性读取启动项目 ID 或 `null`；`finish_close()` 仅在保存完成后调用；`system_recents({ visible? })` 读取或设置是否在系统菜单显示书名，返回布尔值。收到 `projects-changed` 后重新读取项目列表。
+
+人物写入支持 `birthDate`，章节和场景写入支持 `storyDate`。均可传 `YYYY` 或 `YYYY-MM-DD`，省略保留，空串清除。`storyTime` 仍是独立的自由文本。
 
 ## 人物
 
@@ -175,7 +202,7 @@ interface ProjectSummary {
 | 命令 | 参数 | 成功时 |
 | --- | --- | --- |
 | `relation_list` | `{ projectId }` | `Relation[]` |
-| `relation_create` | `{ projectId, sourceId, targetId, type, description?, directional?, span? }` | `Relation` |
+| `relation_create` | `{ projectId, sourceId, targetId, type?, description?, directional?, span? }` | `Relation` |
 | `relation_update` | `{ projectId, id, ...要改的字段 }` | `Relation` |
 | `relation_delete` | `{ projectId, id }` | `{ deletedId }` |
 | `graph_layout_get` | `{ projectId }` | `GraphLayout` |
@@ -199,6 +226,7 @@ interface ProjectSummary {
 | `story_arc_update` | `{ projectId, id, title?, kind?, summary? }` | `StoryArc` |
 | `story_arc_delete` | `{ projectId, id }` | `{ deletedId }` |
 | `story_arc_set_events` | `{ projectId, id, eventIds: Id[] }` | `StoryArc` |
+| `story_arc_reorder` | `{ projectId, ids: Id[] }` | `StoryArc[]` |
 
 `event_reorder` 的 `ids` 必须是当前项目事件 id 的一个排列，否则返回 `VALIDATION_ERROR`。调整一条故事线的 `eventIds` 不改变事件自己的 `sortOrder`，也不改变其他故事线。
 
@@ -211,20 +239,22 @@ interface ProjectSummary {
 | 命令 | 参数 | 成功时 |
 | --- | --- | --- |
 | `chapter_list` | `{ projectId }` | `Chapter[]`，按 `sortOrder` |
-| `chapter_create` | `{ projectId, title, status?, summary?, content? }` | `Chapter` |
+| `chapter_create` | `{ projectId, title, status?, summary?, content?, storyDate? }` | `Chapter` |
 | `chapter_update` | `{ projectId, id, ...要改的字段 }` | `Chapter` |
 | `chapter_delete` | `{ projectId, id }` | `{ deletedId }` |
 | `chapter_reorder` | `{ projectId, ids: Id[] }` | `Chapter[]` |
 | `scene_list` | `{ projectId, chapterId }` | `Scene[]` |
-| `scene_create` | `{ projectId, chapterId, title, summary?, storyTime? }` | `Scene` |
+| `scene_create` | `{ projectId, chapterId, title, summary?, storyTime?, storyDate? }` | `Scene` |
 | `scene_update` | `{ projectId, id, ...要改的字段 }` | `Scene` |
 | `scene_delete` | `{ projectId, id }` | `{ deletedId }` |
+| `scene_reorder` | `{ projectId, chapterId, ids: Id[] }` | `Scene[]`，仅本章 |
 | `note_list` | `{ projectId }` | `Note[]` |
 | `note_create` | `{ projectId, title, content?, tags? }` | `Note` |
 | `note_update` | `{ projectId, id, ...要改的字段 }` | `Note` |
 | `note_delete` | `{ projectId, id }` | `{ deletedId }` |
+| `note_reorder` | `{ projectId, ids: Id[] }` | `Note[]` |
 
-`chapter_update` 的 `content` 保存 Markdown 原文。`characterIds` 与 `eventIds` 整体替换该章节的关联。
+`chapter_update` 的 `content` 保存纯文本，不转换或清除旧稿中的 Markdown 标记。`characterIds` 与 `eventIds` 整体替换该章节的关联。各 `*_reorder` 要求提交对应范围内全部 ID，不能重复或遗漏。人名标注、年龄计算和改稿检查在前端完成，不产生独立数据库命令。
 
 ## 搜索与快照
 
@@ -243,16 +273,17 @@ interface SearchHit {
 }
 ```
 
-搜索匹配人物姓名与别名，以及事件、故事线、章节、笔记的标题和正文。空白查询返回空数组。搜索在本机完成。
+搜索范围：人物姓名与别名，事件标题、说明和故事内时间，故事线标题和摘要，章节标题、摘要和正文，笔记标题、正文和标签。空白查询返回空数组。场景与关系不独立返回。
 
-`backup_restore` 会先为当前库再做一份快照，然后用选中的快照替换项目库。校验失败时返回 `BACKUP_ERROR` 或 `IMPORT_ERROR`，当前库不变。
+`snapshotAt` 是快照标识，可能含同秒序号或迁移后缀。恢复时原样传回，不要用本地化显示时间重建。`backup_restore` 校验快照、迁移暂存库并核对所属项目，使用临时安全副本保护替换过程。成功后不会把该临时副本加入快照列表。快照校验失败返回 `BACKUP_ERROR`，不属于 JSON 导入错误。
 
-导入导出是下一批命令，不在页面第一段实现：
+## 桌面 JSON 项目包
 
-| 命令 | 作用 |
-| --- | --- |
-| `project_export` | 写出 JSON 项目包，或可读的 Markdown |
-| `project_import_preview` | 只校验并返回将要写入的摘要 |
-| `project_import_commit` | 作者确认后才写入。确认前先做快照 |
+文件位置由 Rust 原生对话框选择。格式为 `format: "storyweave"`、`version: 1`，上限 64 MiB，包含项目、正文、关联表、布局和词表，不含应用偏好、快照及本机路径。原型导出文件不是此格式。
+
+- `project_export({ projectId })`：前端先等待保存，再写入新的 `.json` 文件；取消返回 `false`，不覆盖已有文件。
+- `project_import_preview()`：校验并返回名称、人物/关系/事件/故事线/章节/场景/笔记数量和一次性 `token`；取消返回 `null`。预览不修改项目库。
+- `project_import_confirm({ token })`：同一窗口在 10 分钟内确认。重新校验预览时缓存的内容，创建独立项目库并返回 `ProjectSummary`。同名加后缀，原项目不变。
+- `project_import_cancel({ token })`：销毁预览。导入失败返回 `IMPORT_ERROR`，导出失败返回 `EXPORT_ERROR`。
 
 本阶段没有模型命令。不预留会把正文发出去的调用。

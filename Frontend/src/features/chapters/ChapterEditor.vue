@@ -1,140 +1,189 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { markdown } from "@codemirror/lang-markdown"
-import { EditorState } from "@codemirror/state"
-import { EditorView } from "@codemirror/view"
-import { basicSetup } from "codemirror"
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { ListPlus, Pin, Search, SlidersHorizontal } from "lucide-vue-next"
 import AppIcon from "../../components/ui/AppIcon.vue"
-import UiTooltip from "../../components/ui/UiTooltip.vue"
-import { editorActions, insertMarkdown, wrapSelection } from "./editorToolbar"
+import { ageLabel, storyAge } from "../../domain/storyDate"
+import { useWorkspace } from "../../stores/workspace"
+import { useInspector } from "../shell/inspectorContext"
+import EditorInsert from "./EditorInsert.vue"
+import EditorRevision from "./EditorRevision.vue"
+import EditorSettings from "./EditorSettings.vue"
+import { useEditorPreferences } from "./editorPreferences"
+import { useChapterEditor, type RevisionMode } from "./useChapterEditor"
+import type { AgeBasis } from "./writingAssist"
 
-const props = defineProps<{ chapterId: string; content: string; fullscreen?: boolean }>()
+const props = defineProps<{
+  chapterId: string
+  chapterTitle: string
+  chapterNumber: number
+  content: string
+  fullscreen?: boolean
+}>()
 const emit = defineEmits<{ input: [string]; exitFullscreen: []; toggleFullscreen: [] }>()
-const focusMode = defineModel<boolean>("focusMode", { default: false })
 
-const host = ref<HTMLElement | null>(null)
-const viewRef = ref<EditorView>()
+const store = useWorkspace()
+const inspector = useInspector()
+const prefs = useEditorPreferences()
+const shell = ref<HTMLElement>()
+const popover = ref<HTMLElement>()
+const panel = ref<"insert" | "settings" | "revise">()
+const revision = ref<InstanceType<typeof EditorRevision>>()
+const mode = ref<RevisionMode>("find")
+const modes = { find: "查找", replace: "替换", repeat: "查重词" } as const
+const groups = [
+  { id: "insert", label: "插入", icon: ListPlus },
+  { id: "revise", label: "改稿", icon: Search },
+  { id: "settings", label: "写作设置", icon: SlidersHorizontal },
+] as const
+const pinnedId = ref("")
+const sceneId = ref("")
+const scenes = computed(() => store.scenes
+  .filter(scene => scene.chapterId === props.chapterId)
+  .sort((a, b) => a.sortOrder - b.sortOrder))
+const basis = computed<AgeBasis>(() => {
+  const scene = scenes.value.find(item => item.id === sceneId.value)
+  if (scene) return { label: `场景「${scene.title}」`, date: scene.storyDate }
+  return { label: "章节日期", date: store.chapters.find(item => item.id === props.chapterId)?.storyDate }
+})
+const people = computed(() => store.characters.map(person => ({
+  id: person.id, name: person.name, aliases: [...person.aliases], role: person.role, status: person.status,
+  personality: person.personality, goal: person.goal, background: person.background, birthDate: person.birthDate,
+})))
+const pinned = computed(() => people.value.find(person => person.id === pinnedId.value))
+const { host, view, total, selected, closeAssist } = useChapterEditor({
+  projectId: store.project!.id,
+  chapterId: props.chapterId,
+  content: () => props.content,
+  layout: () => [props.fullscreen, panel.value === "revise", mode.value, pinned.value?.id],
+  people, basis, prefs, revise, inspect,
+  input: text => emit("input", text),
+  pin: id => { pinnedId.value = id },
+})
 
-const wordCount = computed(() => props.content.replace(/\s+/g, "").length)
-const shellClass = computed(() => ({
-  "is-fullscreen": props.fullscreen,
-  "is-focus": focusMode.value && !props.fullscreen,
-}))
+watch(scenes, list => {
+  if (!list.some(scene => scene.id === sceneId.value)) sceneId.value = ""
+})
+watch(() => prefs.assist, enabled => {
+  if (!enabled) pinnedId.value = ""
+})
 
-function runAction(action: (typeof editorActions)[number]) {
-  const view = viewRef.value
-  if (!view) return
-  if (action.kind === "wrap") {
-    wrapSelection(view, action.before, action.after)
-    return
+function inspect(id: string) {
+  inspector.inspect({ kind: "character", id })
+}
+
+function revise(next: RevisionMode) {
+  closeAssist()
+  mode.value = next
+  panel.value = "revise"
+  void nextTick(() => revision.value?.focus())
+}
+
+function closePanel() {
+  panel.value = undefined
+  view.value?.focus()
+}
+
+function togglePanel(next: NonNullable<typeof panel.value>) {
+  if (panel.value === next) closePanel()
+  else if (next === "revise") revise("find")
+  else {
+    closeAssist()
+    panel.value = next
   }
-  insertMarkdown(view, action.snippet)
+}
+
+watch(popover, (el, _, cleanup) => {
+  if (!el) return
+  // 工具浮层不占稿纸高度。若工作区只露出工具栏，则只滚动到足够显示选项的位置。
+  if (el.getBoundingClientRect().bottom > window.innerHeight) el.scrollIntoView({ block: "nearest" })
+  function dismiss(event: Event) {
+    const target = event.target
+    if (!(target instanceof Element) || el?.contains(target) || target.closest(".editor-toolbar")) return
+    // 下拉选项挂在 body，仍属于当前设置面板。
+    const menu = target.closest('[role="listbox"]')
+    if (menu && el?.querySelector('[role="combobox"]')?.getAttribute("aria-controls") === menu.id) return
+    panel.value = undefined
+  }
+  document.addEventListener("pointerdown", dismiss, true)
+  document.addEventListener("focusin", dismiss)
+  cleanup(() => {
+    document.removeEventListener("pointerdown", dismiss, true)
+    document.removeEventListener("focusin", dismiss)
+  })
+}, { flush: "post" })
+
+function toggleFullscreen() {
+  closeAssist()
+  if (panel.value !== "revise") panel.value = undefined
+  emit("toggleFullscreen")
+  view.value?.focus()
 }
 
 function onDocKey(event: KeyboardEvent) {
-  if (event.key !== "Escape") return
-  if (props.fullscreen) {
-    event.preventDefault()
-    emit("exitFullscreen")
-    return
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+    event.keyCode === 229 || view.value?.compositionStarted || event.repeat) return
+  const inInspector = event.target instanceof Element && event.target.closest(".inspector")
+  const inCard = event.target instanceof Element && event.target.closest(".cm-person-info")
+  if (!inInspector && !inCard && event.target !== document.body && !shell.value?.contains(event.target as Node)) return
+  if (shell.value?.closest(".is-inspector-open")) {
+    inspector.close()
+    view.value?.focus()
+  } else if (!closeAssist()) {
+    if (panel.value) closePanel()
+    else if (props.fullscreen) emit("exitFullscreen")
+    else return
   }
-  if (focusMode.value) {
-    event.preventDefault()
-    focusMode.value = false
-  }
+  event.preventDefault()
+  event.stopPropagation()
 }
-
-onMounted(() => {
-  if (!host.value) return
-  const view = new EditorView({
-    parent: host.value,
-    state: EditorState.create({
-      doc: props.content,
-      extensions: [
-        basicSetup,
-        markdown(),
-        EditorView.lineWrapping,
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) emit("input", update.state.doc.toString())
-        }),
-      ],
-    }),
-  })
-  viewRef.value = view
-  document.addEventListener("keydown", onDocKey)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener("keydown", onDocKey)
-  viewRef.value?.destroy()
-})
-
-function syncDoc(content: string) {
-  const view = viewRef.value
-  if (!view) return
-  const current = view.state.doc.toString()
-  if (current === content) return
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } })
-}
-
-watch(() => props.chapterId, () => syncDoc(props.content))
-
-watch(
-  () => props.content,
-  (content) => syncDoc(content),
-)
-
-watch(
-  () => props.fullscreen,
-  (on) => {
-    if (on) focusMode.value = false
-  },
-)
+onMounted(() => document.addEventListener("keydown", onDocKey))
+onBeforeUnmount(() => document.removeEventListener("keydown", onDocKey))
 </script>
 
 <template>
-  <div class="editor-shell" :class="shellClass">
-    <div v-if="fullscreen" class="editor-fullscreen-hint">
-      <span>按 Esc 退出全屏</span>
-      <button class="icon-btn" type="button" title="退出全屏 (Esc)" aria-label="退出全屏" @click="emit('exitFullscreen')">
-        <AppIcon name="minimize" :size="18" />
+  <div ref="shell" class="editor-shell" :class="{ 'is-fullscreen': fullscreen }"
+    :style="{ '--prose-size': `${prefs.fontSize}px`, '--prose-width': `${prefs.columns}em`, '--prose-leading': prefs.lineHeight }">
+    <div class="editor-toolbar" role="group" aria-label="正文工具">
+      <div class="manuscript-title">
+        <span>第 {{ chapterNumber }} 章</span>
+        <strong :title="chapterTitle">{{ chapterTitle }}</strong>
+      </div>
+      <span class="editor-meta"><span v-if="selected">选中 {{ selected }}</span>{{ total }} 字</span>
+      <button v-for="group in groups" :key="group.id" type="button" class="editor-command"
+        :aria-expanded="panel === group.id" :aria-label="group.label" @click="togglePanel(group.id)">
+        <component :is="group.icon" :size="16" :stroke-width="1.8" /><span>{{ group.label }}</span>
+      </button>
+      <button class="editor-command fullscreen-toggle" type="button" :aria-pressed="fullscreen"
+        :aria-keyshortcuts="fullscreen ? 'Escape' : undefined"
+        :aria-label="fullscreen ? '退出全屏' : '全屏编写'" @click="toggleFullscreen">
+        <AppIcon :name="fullscreen ? 'minimize' : 'maximize'" :size="18" />
       </button>
     </div>
-    <div class="editor-toolbar" role="toolbar" aria-label="正文格式">
-      <UiTooltip v-for="action in editorActions" :key="action.id" :label="action.title" placement="bottom">
-        <button
-          class="icon-btn editor-tool-btn"
-          type="button"
-          :aria-label="action.title"
-          @click="runAction(action)"
-        >
-          <AppIcon :name="action.icon" :size="26" :stroke-width="1.85" />
-        </button>
-      </UiTooltip>
-      <UiTooltip :label="fullscreen ? '退出全屏 (Esc)' : '全屏编写'" placement="bottom">
-        <button
-          class="icon-btn editor-tool-btn"
-          type="button"
-          :aria-pressed="fullscreen"
-          :aria-label="fullscreen ? '退出全屏' : '全屏编写'"
-          @click="emit('toggleFullscreen')"
-        >
-          <AppIcon :name="fullscreen ? 'minimize' : 'maximize'" :size="26" :stroke-width="1.85" />
-        </button>
-      </UiTooltip>
-      <UiTooltip :label="focusMode ? '显示右侧预览' : '专注写作（隐藏预览）'" placement="bottom">
-        <button
-          class="icon-btn editor-tool-btn"
-          type="button"
-          :aria-pressed="focusMode"
-          :aria-label="focusMode ? '显示右侧预览' : '专注写作'"
-          @click="focusMode = !focusMode"
-        >
-          <AppIcon :name="focusMode ? 'eye-off' : 'eye'" :size="26" :stroke-width="1.85" />
-        </button>
-      </UiTooltip>
-      <span class="editor-meta">{{ wordCount }} 字</span>
+    <div v-if="view && panel === 'revise'" class="editor-panel">
+        <div class="revision-modes">
+          <button v-for="(label, key) in modes" :key="key" type="button" class="editor-command"
+            :aria-pressed="mode === key" @click="revise(key)">{{ label }}</button>
+        </div>
+        <EditorRevision ref="revision" :key="mode" :view="view" :mode="mode" @close="closePanel" />
     </div>
-    <div ref="host" class="editor"></div>
+    <div v-else-if="view && panel" ref="popover" class="editor-popover" :class="`is-${panel}`"
+      role="group" :aria-label="panel === 'settings' ? '写作设置面板' : '快速插入'">
+      <EditorSettings v-if="panel === 'settings'" v-model:scene-id="sceneId" :prefs="prefs" :scenes="scenes" @close="closePanel" />
+      <EditorInsert v-else :view="view" :scenes="scenes" @close="closePanel" />
+    </div>
+    <div v-if="pinned" class="editor-pinned" @mousedown.prevent>
+      <Pin :size="15" />
+      <strong>{{ pinned.name }}</strong>
+      <span>{{ ageLabel(storyAge(pinned.birthDate, basis.date)) }} · {{ basis.label }} {{ basis.date || "未填" }}</span>
+      <button class="editor-command" type="button" @click="inspect(pinned.id)">查看档案</button>
+      <button class="editor-command" type="button" aria-label="取消固定" @click="pinnedId = ''">
+        <AppIcon name="close" :size="16" />
+      </button>
+      <p v-if="pinned.background || pinned.personality || pinned.goal">
+        {{ pinned.background || pinned.personality || pinned.goal }}
+      </p>
+    </div>
+    <!-- 在 CodeMirror 默认的 Esc 取消选区前处理浮层和全屏，保留作者选区。 -->
+    <div ref="host" class="editor" @keydown.capture="onDocKey"></div>
   </div>
 </template>

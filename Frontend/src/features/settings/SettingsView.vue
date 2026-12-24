@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted, ref } from "vue"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import type { ThemeId } from "../../domain/types"
 import { useFeedback } from "../../stores/feedback"
 import { slotText } from "../../plugins/host"
 import { useWorkspace } from "../../stores/workspace"
+import ProjectExport from "./ProjectExport.vue"
 import SettingsDataPanel from "./SettingsDataPanel.vue"
 import SettingsPageShell from "./SettingsPageShell.vue"
 import SettingsShortcutsPanel from "./SettingsShortcutsPanel.vue"
@@ -12,11 +16,26 @@ import SettingsThemePicker from "./SettingsThemePicker.vue"
 const store = useWorkspace()
 const feedback = useFeedback()
 const slots = slotText("settings")
+const recentVisible = ref<boolean>()
+let stop: UnlistenFn | undefined
+async function syncRecent(visible?: boolean) {
+  try {
+    recentVisible.value = await invoke<boolean>("system_recents", { visible })
+  } catch {
+    feedback.pushToast("无法更新系统最近项目设置。", "error")
+  }
+}
+onMounted(async () => {
+  if (!isTauri() || /Linux/.test(navigator.userAgent)) return
+  stop = await listen("projects-changed", () => void syncRecent())
+  await syncRecent()
+})
+onUnmounted(() => stop?.())
 
 const sections = [
   { id: "theme" as const, label: "主题", keywords: "宣纸 夜墨 山海 龙凤 四君子 外观", icon: "palette" as const },
   { id: "draft" as const, label: "离开页面", keywords: "自动保存 草稿 切换", icon: "book-open" as const },
-  { id: "data" as const, label: "数据路径", keywords: "文件 目录 sqlite", icon: "folder-open" as const },
+  { id: "data" as const, label: "项目数据", keywords: "文件 目录 sqlite 导出 最近项目 隐私", icon: "folder-open" as const },
   { id: "snapshots" as const, label: "快照", keywords: "备份 恢复", icon: "layers" as const },
   { id: "shortcuts" as const, label: "快捷键", keywords: "键盘 1 2 3", icon: "search" as const },
   { id: "plugins" as const, label: "插件", keywords: "扩展", icon: "layers" as const },
@@ -64,6 +83,11 @@ async function confirmDeleteProject() {
       </article>
       <div v-show="active === 'data'" class="settings-panel-wrap">
         <SettingsDataPanel v-if="store.project?.path" :path="store.project.path" />
+        <ProjectExport />
+        <label v-if="recentVisible !== undefined" class="card settings-panel filter">
+          <input type="checkbox" :checked="recentVisible" @change="syncRecent(!recentVisible)">
+          在系统快捷菜单的最近项目中显示书名
+        </label>
       </div>
       <div v-show="active === 'snapshots'" class="settings-panel-wrap">
         <SettingsSnapshotPanel

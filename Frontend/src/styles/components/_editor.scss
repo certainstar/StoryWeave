@@ -1,96 +1,242 @@
-.cm-editor {
-  min-height: 360px;
+.manuscript {
+  --chapter-height: clamp(420px, 68vh, 920px);
+  margin-top: 12px;
+}
+
+.editor-shell .editor {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.editor .cm-editor {
+  height: 100%;
   background: transparent;
 }
 
-.cm-gutters {
-  display: none !important;
-}
-
-.cm-scroller,
-.cm-content {
+.editor .cm-editor .cm-scroller {
   font-family: var(--serif);
-  font-size: 16px;
-  line-height: 1.75;
+  font-size: var(--prose-size);
+  line-height: var(--prose-leading);
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
 }
 
-.cm-focused {
-  outline: none;
+.editor .cm-editor .cm-content {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--prose-width) + 4em);
+  margin-inline: auto;
+  padding: 1.5em min(2em, 5%) 3em;
+  caret-color: var(--seal);
+}
+
+.editor .cm-editor.cm-focused { outline: none; }
+.editor .cm-editor .cm-cursor { border-color: var(--seal); }
+.editor .cm-editor .cm-placeholder { color: var(--muted); }
+.cm-person-name:hover { background-color: var(--wash); border-radius: 4px; }
+// 选区底色由 CodeMirror 的独立图层绘制，不沿用应用原生选区的白色字。
+.editor .cm-content::selection,
+.editor .cm-content *::selection { color: inherit; }
+.editor .cm-editor .cm-selectionBackground,
+.editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--seal) 21%, transparent);
 }
 
 .editor-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: var(--chapter-height);
+  min-width: 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--sheet) 96%, transparent);
+  border-radius: 18px;
+  background: var(--sheet);
+  box-shadow: var(--shadow);
   overflow: hidden;
 }
 
 .editor-toolbar {
+  container: writing-tools / inline-size;
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
+  padding: 9px 14px 9px 22px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+}
+
+.manuscript-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--serif);
+  white-space: nowrap;
+  overflow: hidden;
+  span { color: var(--muted); font-size: 14px; }
+  strong { overflow: hidden; text-overflow: ellipsis; font-size: 18px; letter-spacing: .06em; }
+}
+
+.editor-meta {
+  margin-right: 8px;
+  padding-right: 14px;
+  border-right: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  span::after { content: " / "; }
+}
+
+.editor-command {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  border: 0;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+
+.editor-command:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]:not(.fullscreen-toggle)) {
+  background: color-mix(in srgb, var(--seal) 9%, var(--sheet));
+  color: var(--ink);
+}
+
+.editor-popover {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  z-index: 8;
+  width: min(356px, calc(100% - 24px));
+  max-height: calc(100% - 60px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 10px 36px color-mix(in srgb, var(--ink) 12%, transparent), var(--shadow);
+  &.is-insert { right: clamp(12px, 100% - 368px, 64px); }
+}
+
+@container writing-tools (width < 600px) {
+  .editor-command > span { display: none; }
+  .editor-command { padding: 0 7px; }
+  .editor-meta { text-align: right; line-height: 16px; }
+  .editor-meta > span { display: block; font-size: 12px; }
+  .editor-meta > span::after { content: none; }
+}
+
+@container writing-tools (width < 390px) {
+  .manuscript-title span { display: none; }
+  .editor-meta { margin-right: 0; padding-right: 6px; }
+}
+
+.editor-panel, .editor-pinned {
+  flex: none;
+  overflow: auto;
+  max-height: 42%;
+  font-size: 14px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--wash) 40%, var(--sheet));
-}
-
-.editor-tool-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-}
-
-.editor-tool-btn:hover {
-  border-color: var(--line);
   background: var(--sheet);
 }
 
-.editor-fullscreen-hint {
+.editor-panel .revision { border: 0; background: transparent; }
+.revision-modes { display: flex; gap: 4px; padding: 8px 8px 0; }
+
+.editor-pinned {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  max-height: 25%;
+  padding: 6px 20px;
+  background: color-mix(in srgb, var(--seal) 4%, var(--sheet));
+  overflow-wrap: anywhere;
   color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--seal) 6%, var(--sheet));
+  strong { color: var(--seal); }
+  span { margin-right: auto; }
+  p { width: 100%; margin: 0 0 6px 23px; color: var(--ink); }
 }
 
 .editor-shell.is-fullscreen {
   position: fixed;
-  inset: calc(var(--top) + 8px) 12px 12px;
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
+  inset: var(--top) 0 0;
+  z-index: 45;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
-.editor-shell.is-fullscreen .editor {
-  flex: 1;
-  min-height: 0;
+// 固定定位会让编辑器脱离文档流。保留原占位，退出时章节页不跳回顶部。
+.manuscript.editor-fullscreen { min-height: var(--chapter-height); }
+.workspace-scroll:has(.editor-fullscreen) { overflow: hidden; }
+
+.shell:has(.editor-fullscreen) .inspector {
+  z-index: 46;
 }
 
-.editor-shell.is-fullscreen .cm-editor {
-  min-height: 100%;
-  height: 100%;
+@media (min-width: 720px) {
+  .shell.is-inspector-open .editor-shell.is-fullscreen { right: var(--inspector); }
 }
 
-.split.editor-fullscreen .preview {
-  display: none;
-}
+.cm-person-info {
+  width: min(326px, 100vw - 24px);
+  max-height: min(380px, 44vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 18px 12px;
+  line-height: 1.55;
+  font-family: var(--sans);
+  overflow-wrap: anywhere;
+  text-align: right;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--seal) 6%, transparent), transparent 96px);
 
-.split.editor-focus {
-  grid-template-columns: 1fr;
-  max-width: none;
-}
-
-.split.editor-focus .preview {
-  display: none;
-}
-
-.editor-shell.is-focus {
-  max-width: none;
-  width: 100%;
+  section, > div, > small { text-align: left; }
+  header { display: flex; align-items: center; gap: 12px; }
+  header span {
+    display: grid;
+    place-items: center;
+    flex: 0 0 42px;
+    height: 42px;
+    border-radius: 50%;
+    font: 600 21px var(--serif);
+    color: var(--ink);
+    background: color-mix(in srgb, var(--seal) 16%, var(--sheet));
+  }
+  header strong { font: 600 19px/1.4 var(--serif); letter-spacing: .05em; }
+  header b { margin-left: auto; font-weight: 500; font-size: 14px; white-space: nowrap; }
+  small { display: block; color: var(--muted); font-size: 13px; }
+  p { margin: 12px 0 0; line-height: 1.75; }
+  section > small { margin-top: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  section:has(~ button) {
+    margin-bottom: 10px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  > div { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 14px; }
+  button {
+    border: 0;
+    color: var(--muted);
+    background: transparent;
+    border-radius: 8px;
+    font-size: 13px;
+    padding: 5px 11px;
+    &:hover, &[aria-pressed="true"] { background: var(--wash); color: var(--ink); }
+  }
+  > button:last-child {
+    margin-left: 6px;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--seal) 12%, var(--sheet));
+    &:hover { background: color-mix(in srgb, var(--seal) 22%, var(--sheet)); }
+  }
 }

@@ -4,10 +4,12 @@ import { estimateGridColumns, handleGridArrowKey } from "../../domain/gridKeyboa
 import { reorderIds } from "../../domain/reorder"
 import { useWorkspace } from "../../stores/workspace"
 import PageHead from "../shell/PageHead.vue"
+import { useWorkspaceMenu } from "../shell/workspaceContextMenu"
 import NoteCard from "./NoteCard.vue"
 import { sortNotes } from "./noteHelpers"
 
 const store = useWorkspace()
+const menu = useWorkspaceMenu()
 const grid = useTemplateRef("grid")
 const dragId = ref("")
 const sorted = computed(() => sortNotes(store.notes))
@@ -44,6 +46,7 @@ function onDrop(targetId: string) {
       :note="note"
       :selected="store.selection?.kind === 'note' && store.selection.id === note.id"
       :dragging="dragId === note.id"
+      @contextmenu="menu.entity($event, 'note', note.id)"
       @select="store.select({ kind: 'note', id: note.id })"
       @drag-start="dragId = note.id"
       @drag-end="dragId = ''"
