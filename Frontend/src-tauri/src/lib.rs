@@ -4,17 +4,23 @@ mod commands;
 mod db;
 mod domain;
 mod error;
+mod manuscript;
 mod models;
 mod native;
 mod package_io;
 mod plugins;
 mod state;
+mod strict_json;
 mod transfer;
 mod vocab;
 mod windows;
 
 use state::{app_db_path, AppState};
 use tauri::Manager;
+
+fn desktop_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
 
 /// 启动应用，打开应用库，并注册全部命令。
 pub fn run() {
@@ -45,6 +51,7 @@ pub fn run() {
             windows::window_start,
             windows::finish_close,
             windows::system_recents,
+            manuscript::manuscript_export,
             package_io::project_export,
             package_io::project_import_preview,
             package_io::project_import_confirm,
@@ -63,6 +70,10 @@ pub fn run() {
             commands::project_update,
             commands::project_close,
             commands::project_delete,
+            commands::studio_list,
+            commands::studio_get,
+            commands::studio_put,
+            commands::studio_delete,
             commands::character_list,
             commands::character_create,
             commands::character_update,
@@ -104,7 +115,7 @@ pub fn run() {
             commands::backup_list,
             commands::backup_restore,
         ])
-        .build(tauri::generate_context!())
+        .build(desktop_context())
         .expect("墨织没有启动")
         .run(|app, event| match event {
             // Cmd+Q 等应用级退出同样要经过各窗口的前端保存确认。
@@ -126,4 +137,27 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[test]
+fn project_windows_can_load_and_edit_studio_and_export_manuscripts() {
+    // generate_handler! 只注册命令。用桌面构建实际解析出的权限检查两个窗口入口。
+    let mut context = desktop_context();
+    let acl = context.runtime_authority_mut();
+    for command in [
+        "project_open",
+        "studio_list",
+        "studio_get",
+        "studio_put",
+        "studio_delete",
+        "manuscript_export",
+    ] {
+        for label in ["main", "project-test"] {
+            assert!(
+                acl.resolve_access(command, label, label, &tauri::ipc::Origin::Local)
+                    .is_some(),
+                "{label} 缺少 {command} 权限，请检查 permissions/storyweave.toml"
+            );
+        }
+    }
 }

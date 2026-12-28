@@ -137,6 +137,7 @@ pub fn project_list(state: State<'_, AppState>) -> CommandResult<Vec<ProjectSumm
 ///
 /// * `name` - 名称，不能为空白。
 /// * `description` - 简介，可省略。
+/// * `views` - 启用的板块。省略时沿用旧项目默认值。
 ///
 /// 返回项目摘要。空白名称返回 `EMPTY_NAME`。
 #[tauri::command(rename_all = "camelCase")]
@@ -145,14 +146,16 @@ pub fn project_create(
     state: State<'_, AppState>,
     name: String,
     description: Option<String>,
+    views: Option<Vec<String>>,
 ) -> CommandResult<ProjectSummary> {
     CommandResult::from_result((|| {
         let app = state.app.lock().map_err(|_| crate::error::ApiError::storage())?;
-        let summary = db::create_project(
+        let summary = db::create_project_with_views(
             &app,
             &db::project_dir(&state.data_dir),
             &name,
             description.as_deref().unwrap_or(""),
+            views.as_deref(),
         )?;
         drop(app);
         crate::windows::refresh(&handle);
@@ -226,6 +229,44 @@ pub fn project_delete(window: WebviewWindow, state: State<'_, AppState>, id: Str
         crate::windows::refresh(window.app_handle());
         Ok(Deleted { deleted_id: id })
     })())
+}
+
+/// 列表不传底图；打开地图时才按 ID 读取。
+#[tauri::command(rename_all = "camelCase")]
+pub fn studio_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<db::studio::Row>> {
+    CommandResult::from_result(state.with_project(&project_id, db::studio::list))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub fn studio_get(
+    state: WindowState<'_>,
+    project_id: String,
+    kind: String,
+    id: String,
+) -> CommandResult<Option<String>> {
+    CommandResult::from_result(state.with_project(&project_id, |conn| db::studio::get(conn, &kind, &id)))
+}
+
+// 大图解码校验不能占用窗口事件循环。
+#[tauri::command(async, rename_all = "camelCase")]
+pub fn studio_put(
+    state: WindowState<'_>,
+    project_id: String,
+    kind: String,
+    id: String,
+    data: String,
+) -> CommandResult<()> {
+    CommandResult::from_result(state.with_project(&project_id, |conn| db::studio::put(conn, &kind, &id, &data)))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub fn studio_delete(
+    state: WindowState<'_>,
+    project_id: String,
+    kind: String,
+    id: String,
+) -> CommandResult<()> {
+    CommandResult::from_result(state.with_project(&project_id, |conn| db::studio::delete(conn, &kind, &id)))
 }
 
 /// 人物列表。
@@ -734,7 +775,7 @@ pub fn search_query(state: WindowState<'_>, project_id: String, query: String) -
 /// * `project_id` - 项目 id。
 ///
 /// 返回快照时间和路径。
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 pub fn backup_create(state: WindowState<'_>, project_id: String) -> CommandResult<Snapshot> {
     CommandResult::from_result(state.app.check_owner(state.label, &project_id)
         .and_then(|_| state.app.create_backup(&project_id)))
@@ -753,7 +794,7 @@ pub fn backup_list(state: WindowState<'_>, project_id: String) -> CommandResult<
 ///
 /// * `project_id` - 项目 id。
 /// * `snapshot_at` - 快照时间。
-#[tauri::command(rename_all = "camelCase")]
+#[tauri::command(async, rename_all = "camelCase")]
 pub fn backup_restore(
     window: WebviewWindow,
     state: State<'_, AppState>,

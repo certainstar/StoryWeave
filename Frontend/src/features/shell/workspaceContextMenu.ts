@@ -1,5 +1,6 @@
 import { inject, provide, shallowRef, type InjectionKey } from "vue"
 import type { ViewId } from "../../domain/types"
+import { KIND_VIEW } from "../../domain/studio"
 import { useWorkspace, type Selection } from "../../stores/workspace"
 import { createActions } from "./createActions"
 import type { MenuItem, Point } from "./floatingMenu"
@@ -31,7 +32,7 @@ export function provideWorkspaceMenu(inspect: (target: Target) => void) {
   const close = () => { menu.value = undefined }
 
   function show(event: MouseEvent, items: MenuItem[]) {
-    if (nativeMenu(event.target)) return
+    if (!items.length || nativeMenu(event.target)) return
     event.preventDefault()
     event.stopPropagation()
     menu.value = { anchor: { x: event.clientX, y: event.clientY }, items }
@@ -40,10 +41,11 @@ export function provideWorkspaceMenu(inspect: (target: Target) => void) {
   function entity(event: MouseEvent, kind: Target["kind"], id: string) {
     const items: MenuItem[] = [{ label: "查看详情", run: () => inspect({ kind, id }) }]
     function link(label: string, kind: Target["kind"], id: string) {
+      if (!store.enabled(KIND_VIEW[kind])) return
       items.push({ label, run: () => inspect({ kind, id }) })
     }
     if (kind === "character") {
-      items.push({ label: "建立关系", run: () => store.beginRelation(id) })
+      if (store.enabled("graph")) items.push({ label: "建立关系", run: () => store.beginRelation(id) })
       for (const item of store.events) {
         if (item.participants.some((p) => p.characterId === id)) link(`参与事件 · ${item.title}`, "event", item.id)
       }
@@ -82,7 +84,7 @@ export function provideWorkspaceMenu(inspect: (target: Target) => void) {
 
   function background(event: MouseEvent, view: ViewId) {
     if (!store.project || nativeMenu(event.target)) return
-    const actions = createActions(store, view).slice(0, view === "overview" ? 6 : view === "graph" ? 2 : 1)
+    const actions = createActions(store, view).slice(0, view === "overview" ? undefined : view === "graph" ? 2 : 1)
     show(event, actions.map(({ label, run }) => ({ label: label === "关系" ? "建立关系" : `新建${label}`, run })))
   }
 

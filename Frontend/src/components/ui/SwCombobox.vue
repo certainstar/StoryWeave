@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue"
+import { computed, ref, useId, useTemplateRef, watch } from "vue"
+import { Check } from "lucide-vue-next"
 import AppIcon from "./AppIcon.vue"
+import { useChoiceMenu } from "./useChoiceMenu"
 
 const props = withDefaults(
   defineProps<{
@@ -19,12 +21,16 @@ const emit = defineEmits<{ "update:modelValue": [value: string] }>()
 
 const open = ref(false)
 const root = useTemplateRef("root")
+const input = useTemplateRef("input")
+const menu = useTemplateRef("menu")
+const listId = `vocab-${useId()}`
 const draft = ref(props.modelValue)
 const activeIndex = ref(-1)
+const { revealActive } = useChoiceMenu(root, menu, open, activeIndex)
 
 const filtered = computed(() => {
   const q = draft.value.trim().toLowerCase()
-  if (!q) return [...props.options]
+  if (!q || draft.value === props.modelValue) return props.options
   return props.options.filter((item) => item.toLowerCase().includes(q))
 })
 
@@ -35,77 +41,74 @@ watch(
   },
 )
 
-function toggleMenu() {
+function showMenu() {
   if (props.disabled) return
-  open.value = !open.value
-  if (open.value) activeIndex.value = Math.max(0, filtered.value.indexOf(props.modelValue))
+  open.value = true
+  activeIndex.value = filtered.value.indexOf(draft.value)
+  revealActive()
+}
+
+function toggleMenu() {
+  if (open.value) open.value = false
+  else {
+    input.value?.focus({ preventScroll: true })
+    showMenu()
+  }
 }
 
 function pick(value: string) {
   draft.value = value
-  emit("update:modelValue", value)
+  if (value !== props.modelValue) emit("update:modelValue", value)
   open.value = false
 }
 
 function commitDraft() {
-  const trimmed = draft.value.trim()
-  emit("update:modelValue", trimmed || props.modelValue)
-  open.value = false
-}
-
-function onBlur() {
-  window.setTimeout(() => {
-    if (open.value) return
-    commitDraft()
-  }, 80)
+  pick(draft.value.trim() || props.modelValue)
 }
 
 function onInput(event: Event) {
   draft.value = (event.target as HTMLInputElement).value
   open.value = true
-  activeIndex.value = 0
-}
-
-function onDocClick(event: MouseEvent) {
-  const el = root.value
-  if (!el || el.contains(event.target as Node)) return
-  commitDraft()
+  activeIndex.value = -1
+  if (menu.value) menu.value.scrollTop = 0
 }
 
 function onKey(event: KeyboardEvent) {
-  if (event.key === "Escape") {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === "Escape" && (open.value || draft.value !== props.modelValue)) {
+    event.preventDefault()
+    event.stopPropagation()
     open.value = false
     draft.value = props.modelValue
     return
   }
-  if (!open.value && (event.key === "ArrowDown" || event.key === "Enter")) {
+  if (!open.value && ["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) {
     event.preventDefault()
-    open.value = true
+    showMenu()
     return
   }
   if (!open.value) return
-  if (event.key === "ArrowDown") {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault()
-    activeIndex.value = Math.min(filtered.value.length - 1, activeIndex.value + 1)
+    const last = filtered.value.length - 1
+    activeIndex.value = event.key === "ArrowDown" ? Math.min(last, activeIndex.value + 1)
+      : activeIndex.value < 0 ? last : Math.max(0, activeIndex.value - 1)
+    revealActive()
   }
-  if (event.key === "ArrowUp") {
+  if (event.key === "Enter") {
     event.preventDefault()
-    activeIndex.value = Math.max(0, activeIndex.value - 1)
-  }
-  if (event.key === "Enter" && activeIndex.value >= 0 && filtered.value[activeIndex.value]) {
-    event.preventDefault()
-    pick(filtered.value[activeIndex.value]!)
+    const item = filtered.value[activeIndex.value]
+    if (item) pick(item)
+    else commitDraft()
   }
 }
-
-onMounted(() => document.addEventListener("pointerdown", onDocClick))
-onUnmounted(() => document.removeEventListener("pointerdown", onDocClick))
 </script>
 
 <template>
   <div ref="root" class="sw-combobox" :class="{ 'is-open': open, 'is-disabled': disabled }">
     <div class="sw-combobox-field">
       <input
+        ref="input"
         :id="id"
         class="sw-combobox-input"
         type="text"
@@ -117,31 +120,32 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocClick))
         autocomplete="off"
         role="combobox"
         :aria-expanded="open"
+        :aria-controls="open ? listId : undefined"
+        :aria-activedescendant="open && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined"
         aria-autocomplete="list"
         @input="onInput"
-        @focus="open = true"
-        @blur="onBlur"
+        @focus="showMenu"
+        @blur="commitDraft"
         @keydown="onKey"
       >
-      <button type="button" class="sw-combobox-toggle" :disabled="disabled" aria-label="展开列表" @mousedown.prevent="toggleMenu">
+      <button type="button" tabindex="-1" class="sw-combobox-toggle" :disabled="disabled" aria-label="展开列表" @mousedown.prevent @click="toggleMenu">
         <AppIcon name="chevron-down" :size="16" />
       </button>
     </div>
-    <ul v-if="open && filtered.length" class="sw-select-menu sw-combobox-menu" role="listbox">
-      <li
-        v-for="(option, index) in filtered"
-        :key="option"
-        role="option"
-        class="sw-select-option"
-        :class="{ 'is-on': option === modelValue, 'is-active': index === activeIndex }"
-        :aria-selected="option === modelValue"
-        @mousedown.prevent="pick(option)"
-        @mouseenter="activeIndex = index"
-      >
-        <span class="sw-select-check" aria-hidden="true">{{ option === modelValue ? "✓" : "" }}</span>
-        {{ option }}
-      </li>
-    </ul>
-    <p v-else-if="open && draft.trim()" class="sw-combobox-empty">将使用自定义：{{ draft.trim() }}</p>
+    <Teleport to="body">
+      <ul v-if="open" ref="menu" :id="listId" class="sw-select-menu is-compact" role="listbox"
+        :aria-label="ariaLabel" @mousedown.prevent>
+        <li v-for="(option, index) in filtered" :key="option" :id="`${listId}-${index}`"
+          role="option" class="sw-select-option"
+          :class="{ 'is-on': option === modelValue, 'is-active': index === activeIndex }"
+          :aria-selected="option === modelValue" @click="pick(option)" @mousemove="activeIndex = index">
+          <span class="sw-select-value" :title="option">{{ option }}</span>
+          <Check v-if="option === modelValue" :size="15" aria-hidden="true" />
+        </li>
+        <li v-if="!filtered.length" role="option" aria-disabled="true" class="sw-combobox-empty">
+          {{ draft.trim() ? `回车使用「${draft.trim()}」` : "输入自定义词条" }}
+        </li>
+      </ul>
+    </Teleport>
   </div>
 </template>

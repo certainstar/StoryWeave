@@ -14,9 +14,11 @@ import type {
   Snapshot,
   StoryArc,
   StoryEvent,
+  ViewId,
   Viewport,
   Vocab,
 } from "../domain/types"
+import type { StudioRow } from "../domain/studio"
 
 /**
  * 页面使用的项目库。桌面版走 Tauri 命令，浏览器里预览时走内存实现。
@@ -79,7 +81,13 @@ export interface StoryRepository {
    *
    * @returns 返回项目摘要。空白名称抛出 `EMPTY_NAME`。
   */
-  projectCreate(name: string, description: string): Promise<ProjectSummary>
+  projectCreate(name: string, description: string, views?: ViewId[]): Promise<ProjectSummary>
+
+  /** 初次进入只读取结构数据，地图底图按需取单行。 */
+  studioList(projectId: string): Promise<StudioRow[]>
+  studioGet(projectId: string, kind: StudioRow["kind"], id: string): Promise<string | null>
+  studioPut(projectId: string, row: StudioRow): Promise<void>
+  studioDelete(projectId: string, kind: StudioRow["kind"], id: string): Promise<void>
 
   /**
    * 打开项目。
@@ -123,10 +131,14 @@ export interface StoryRepository {
    *
    * @param projectId - 项目 id。
    * @param name - 姓名。
+   * @param profile - 首次保存时与姓名一起写入的档案内容。
    *
    * @returns 返回新人物。空白姓名抛出 `EMPTY_NAME`。
   */
-  characterCreate(projectId: string, name: string, birthDate?: string | null): Promise<Character>
+  characterCreate(
+    projectId: string, name: string, birthDate?: string | null,
+    profile?: Omit<Character, "id" | "name" | "birthDate" | "createdAt" | "updatedAt">,
+  ): Promise<Character>
 
   /**
    * 修改人物。

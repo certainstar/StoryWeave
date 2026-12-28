@@ -157,3 +157,11 @@ CREATE TABLE IF NOT EXISTS graph_layouts (
     nodes_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
 );
+
+-- 一条资料一行，底图按地图 ID 独立读取。正文里的关联允许指向已删除的对象。
+CREATE TABLE IF NOT EXISTS studio (
+    kind TEXT NOT NULL CHECK (kind IN ('settings', 'world', 'thread', 'map', 'asset')),
+    id TEXT NOT NULL CHECK (kind <> 'settings' OR id = 'workspace'),
+    data TEXT NOT NULL CHECK (json_valid(data)),
+    PRIMARY KEY (kind, id)
+);

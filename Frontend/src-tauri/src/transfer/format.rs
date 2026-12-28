@@ -1,16 +1,14 @@
-//! 项目包 v1。列白名单同时用于导出、校验和参数化写入；不从外部文件取 SQL 标识符。
+//! 项目包 v2，兼容 v1。列白名单同时用于导出、校验和参数化写入。
 
 use super::MAX_BYTES;
-use crate::domain;
+use crate::{db::studio, domain, strict_json::StrictJson};
 use chrono::{DateTime, NaiveDate};
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 
 const FORMAT: &str = "storyweave";
-const VERSION: u64 = 1;
-pub(super) const TOO_LARGE: &str = "项目包超过 64 MiB，请缩小后重试。";
+const VERSION: u64 = 2;
+pub(super) const TOO_LARGE: &str = "项目包超过 64 MiB，请压缩底图或缩小项目后重试。";
 
 pub(super) struct Table {
     pub key: &'static str,
@@ -29,6 +27,13 @@ pub(super) const META: Table = Table {
     key: "project",
     sql: "project_meta",
     columns: "name description created_at updated_at",
+};
+
+// 底图与地图共用 ID，工作台的复合主键不能加入旧表的全局 ID 集合。
+pub(super) const STUDIO: Table = Table {
+    key: "studio",
+    sql: "studio",
+    columns: "kind id data",
 };
 
 // 父表在子表之前，便于在开启外键的连接上依次插入。数组顺序不替代 sort_order。
@@ -71,13 +76,15 @@ pub(super) fn validate(doc: &Value) -> Result<(), String> {
     if doc["format"] != FORMAT {
         return Err("请选择墨织 JSON 项目包。".into());
     }
-    if doc["version"].as_u64() != Some(VERSION) {
-        return Err("不支持这个项目包版本，请检查应用版本。".into());
-    }
-    if doc
-        .as_object()
-        .is_none_or(|obj| obj.len() != TABLES.len() + 3)
-    {
+    let fields = match doc["version"].as_u64() {
+        Some(1) => TABLES.len() + 3,
+        Some(VERSION) => {
+            check_studio(&doc[STUDIO.key])?;
+            TABLES.len() + 4
+        }
+        _ => return Err("不支持这个项目包版本，请检查应用版本。".into()),
+    };
+    if doc.as_object().is_none_or(|obj| obj.len() != fields) {
         return Err("项目包缺少数据或包含未知字段。".into());
     }
     check_fields(&META, &doc[META.key])?;
@@ -127,6 +134,31 @@ pub(super) fn validate(doc: &Value) -> Result<(), String> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+fn check_studio(value: &Value) -> Result<(), String> {
+    let rows = value.as_array().ok_or("项目包缺少工作台资料。")?;
+    let mut keys = HashSet::new();
+    for row in rows {
+        let (Some(kind), Some(id), Some(data)) = (
+            row["kind"].as_str(),
+            row["id"].as_str(),
+            row["data"].as_str(),
+        ) else {
+            return Err("工作台资料字段缺失或无效。".into());
+        };
+        if row.as_object().is_none_or(|obj| obj.len() != 3) || !keys.insert((kind, id)) {
+            return Err("工作台资料包含未知字段或重复记录。".into());
+        }
+        studio::check_data(kind, id, data).map_err(|e| e.message)?;
+    }
+    if keys
+        .iter()
+        .any(|&(kind, id)| kind == "asset" && !keys.contains(&("map", id)))
+    {
+        return Err("底图缺少对应的地图。".into());
     }
     Ok(())
 }
@@ -207,58 +239,4 @@ fn valid_date(s: &str) -> bool {
             && b[7] == b'-'
             && b[5..7].iter().chain(&b[8..]).all(u8::is_ascii_digit)
             && NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
-}
-
-// 直接解析为 Value 会让同名字段静默覆盖前值（包括 nodes 的人物 ID）。
-pub(super) struct StrictJson(pub Value);
-
-impl<'de> Deserialize<'de> for StrictJson {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_any(JsonVisitor).map(Self)
-    }
-}
-
-struct JsonVisitor;
-
-impl<'de> Visitor<'de> for JsonVisitor {
-    type Value = Value;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("JSON")
-    }
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut result = Map::new();
-        while let Some(key) = map.next_key::<String>()? {
-            if result.contains_key(&key) {
-                return Err(de::Error::custom("重复字段"));
-            }
-            result.insert(key, map.next_value::<StrictJson>()?.0);
-        }
-        Ok(Value::Object(result))
-    }
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let mut items = Vec::new();
-        while let Some(StrictJson(item)) = seq.next_element()? {
-            items.push(item);
-        }
-        Ok(Value::Array(items))
-    }
-    fn visit_str<E>(self, s: &str) -> Result<Value, E> {
-        Ok(s.into())
-    }
-    fn visit_bool<E>(self, b: bool) -> Result<Value, E> {
-        Ok(b.into())
-    }
-    fn visit_i64<E>(self, n: i64) -> Result<Value, E> {
-        Ok(n.into())
-    }
-    fn visit_u64<E>(self, n: u64) -> Result<Value, E> {
-        Ok(n.into())
-    }
-    fn visit_f64<E>(self, n: f64) -> Result<Value, E> {
-        Ok(n.into())
-    }
-    fn visit_unit<E>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
 }

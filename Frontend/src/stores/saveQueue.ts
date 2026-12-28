@@ -9,7 +9,7 @@ interface Entry {
 }
 
 /** 不同对象可以并行。同一对象只保留最新写入，已发出的请求由所有等待者共享。 */
-export function createSaveQueue(delay: number, onChange: () => void) {
+export function createSaveQueue(delay: number, onChange: (cancelled?: boolean) => void) {
   const entries = new Map<string, Entry>()
   let version = 0
 
@@ -67,9 +67,20 @@ export function createSaveQueue(delay: number, onChange: () => void) {
     return true
   }
 
+  /** 只撤回尚未发出的草稿；已提交的请求必须等待仓库返回。 */
+  function cancelPending(key: string) {
+    const entry = entries.get(key)
+    if (!entry || entry.running) return
+    clearTimeout(entry.timer)
+    entries.delete(key)
+    version++
+    onChange(true)
+  }
+
   return {
     schedule,
     flush,
+    cancelPending,
     get version() { return version },
     get pending() { return entries.size > 0 },
     get writing() {

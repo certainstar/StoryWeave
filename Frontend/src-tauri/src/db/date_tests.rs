@@ -14,6 +14,7 @@ fn legacy(conn: &Connection, version: i64) {
         .replace("    birth_date TEXT,\n", "")
         .replace("    story_date TEXT,\n", "");
     conn.execute_batch(&sql).unwrap();
+    conn.execute_batch("DROP TABLE studio").unwrap();
     conn.execute("INSERT INTO schema_migrations VALUES (?1,'old')", [version])
         .unwrap();
     conn.execute_batch(
@@ -40,19 +41,61 @@ fn upgrade_backs_up_before_any_change_and_is_idempotent() {
     fs::remove_file(root.join("backups")).unwrap();
     migrate(&conn).unwrap();
     migrate(&conn).unwrap();
-    assert_eq!(version(&conn), 4);
+    assert_eq!(version(&conn), 5);
     assert_eq!(list_characters(&conn).unwrap()[0].birth_date, None);
     assert_eq!(list_chapters(&conn).unwrap()[0].story_date, None);
     assert_eq!(list_scenes(&conn, "c").unwrap()[0].story_date, None);
-    let snapshots = prune_snapshots(&dir).unwrap();
+    let snapshots = list_snapshots(&dir);
     assert_eq!(snapshots.len(), 1);
-    let old = connect(&dir.join(format!("{}.sqlite", snapshots[0]))).unwrap();
+    let old = stage_snapshot(&dir, &snapshots[0].snapshot_at).unwrap();
     assert_eq!(version(&old), 3);
+    assert!(!old.table_exists(None, "studio").unwrap());
     assert!(old.prepare("SELECT birth_date FROM characters").is_err());
     let content: String = old
         .query_row("SELECT content FROM chapters", [], |r| r.get(0))
         .unwrap();
     assert_eq!(content, "**原文**");
+    drop(old);
+    drop(conn);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn v4_upgrade_requires_a_backup_and_never_replaces_studio_rows_on_reopen() {
+    let root = std::env::temp_dir().join(support::new_id());
+    fs::create_dir_all(project_dir(&root)).unwrap();
+    let conn = connect(&project_dir(&root).join("v4.sqlite")).unwrap();
+    conn.execute_batch(include_str!("schema.sql")).unwrap();
+    conn.execute_batch(
+        "DROP TABLE studio;
+         INSERT INTO schema_migrations VALUES (4,'old');
+         INSERT INTO chapters (id,title,content,story_date,sort_order,created_at,updated_at)
+           VALUES ('c','章','原文','2026',1,'a','b');",
+    )
+    .unwrap();
+    fs::write(root.join("backups"), b"blocked").unwrap();
+    assert_eq!(migrate(&conn).unwrap_err().code, "BACKUP_ERROR");
+    assert_eq!(version(&conn), 4);
+    assert!(!conn.table_exists(None, "studio").unwrap());
+    fs::remove_file(root.join("backups")).unwrap();
+    migrate(&conn).unwrap();
+    assert!(studio::list(&conn).unwrap().is_empty());
+    studio::put(&conn, "settings", "workspace", r#"{"views":[]}"#).unwrap();
+    migrate(&conn).unwrap();
+    assert_eq!(version(&conn), 5);
+    assert_eq!(studio::list(&conn).unwrap().len(), 1);
+    let dir = backup_dir(&root, "v4");
+    let backups = list_snapshots(&dir);
+    assert_eq!(backups.len(), 1);
+    assert!(backups[0].snapshot_at.contains("-pre-v5-"));
+    let old = stage_snapshot(&dir, &backups[0].snapshot_at).unwrap();
+    assert_eq!(version(&old), 4);
+    assert!(!old.table_exists(None, "studio").unwrap());
+    for db in [&old, &conn] {
+        let chapter = &list_chapters(db).unwrap()[0];
+        assert_eq!(chapter.content, "原文");
+        assert_eq!(chapter.story_date.as_deref(), Some("2026"));
+    }
     drop(old);
     drop(conn);
     fs::remove_dir_all(root).unwrap();

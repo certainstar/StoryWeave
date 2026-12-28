@@ -193,6 +193,9 @@ export type ViewIconId =
   | "calendar-clock"
   | "book-open"
   | "sticky-note"
+  | "globe"
+  | "map"
+  | "route"
   | "settings"
   | "book-text"
 
@@ -211,6 +214,9 @@ export const VIEWS = [
   { id: "chapters", index: "06", label: "章节", icon: "book-open" as ViewIconId, blurb: "点击章节写正文，右键编辑章节信息。悬停在人名上可查看人物档案。" },
   { id: "notes", index: "07", label: "笔记", icon: "sticky-note" as ViewIconId, blurb: "保存灵感、思考和未尽事宜。" },
   { id: "reader", index: "08", label: "翻阅", icon: "book-text" as ViewIconId, blurb: "全书连续阅读，按章节顺序分页翻页。" },
+  { id: "world", index: "09", label: "世界设定", icon: "globe" as ViewIconId, blurb: "按类别整理背景与规则，查看相关人物、章节和地点。" },
+  { id: "maps", index: "10", label: "地图设计", icon: "map" as ViewIconId, blurb: "绘制山川与路线，在地点标记中关联设定和章节。" },
+  { id: "foreshadowing", index: "11", label: "伏笔追踪", icon: "route" as ViewIconId, blurb: "跟随章节顺序，记录线索的埋设、推进和回收。" },
 ] as const
 
 export type ViewId = (typeof VIEWS)[number]["id"]

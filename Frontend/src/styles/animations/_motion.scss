@@ -6,7 +6,21 @@
   from { opacity: 0; }
 }
 
+.app .just-created {
+  outline: 2px solid color-mix(in srgb, var(--seal) 75%, transparent);
+  outline-offset: -2px;
+  scroll-margin: 12px;
+}
+
+@keyframes new-item {
+  from { opacity: .55; translate: 0 5px; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .app .just-created { animation: new-item 200ms ease-out; }
+  .app .vue-flow__edge.just-created { animation: paper-fade 200ms ease-out; }
+  .shell.is-inspector-open .inspector-scroll { animation: paper-fade 160ms ease-out; }
+  .arc-chip-move { transition: transform 180ms ease-out; }
   .editor-command, .cm-person-info button, .nav button, .create-item, .workspace-menu-item, .chapter-card {
     transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, scale 120ms ease;
   }
@@ -20,7 +34,7 @@
   }
 
   // 保持浮层测量和指针命中区域稳定，尤其是从人名移向卡片时。
-  .cm-person-info, .workspace-menu, .create-menu, .ws-head, .inspector-block {
+  .cm-person-info, .workspace-menu, .create-menu {
     animation: paper-fade 140ms ease-out;
   }
 }
@@ -28,6 +42,7 @@
 @media (prefers-reduced-motion: reduce) {
   .app *, .app *::before, .app *::after, .toast, .ui-tooltip-float, .modal-card {
     transition-duration: 0s !important;
+    animation-delay: 0s !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;

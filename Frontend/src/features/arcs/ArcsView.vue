@@ -42,9 +42,9 @@ function onArcEventsReorder(arcId: string, eventIds: string[]) {
   <p v-if="!sorted.length" class="empty">还没有故事线。</p>
   <div v-else ref="list" class="arc-list" tabindex="0" aria-label="故事线列表" @keydown="onListKey">
     <ArcLaneCard
-      v-for="(arc, index) in sorted"
+      v-for="arc in sorted"
       :key="arc.id"
-      :lane-index="index"
+      :busy="store.arcEventsBusy.includes(arc.id)"
       :arc="arc"
       :events="store.events"
       :selected="store.selection?.kind === 'arc' && store.selection.id === arc.id"

@@ -238,31 +238,7 @@ impl AppState {
     pub fn create_backup(&self, project_id: &str) -> Result<Snapshot, ApiError> {
         self.with_project(project_id, |conn| {
             let dir = db::backup_dir(&self.data_dir, project_id);
-            let base = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-            // 同秒编号排在迁移快照 "-pre-v4-" 之后，轮转删掉第一份也不会复用原名。
-            let stamp = match db::latest_snapshot(&dir) {
-                Some(latest) if latest.starts_with(&base) => {
-                    let index = latest
-                        .strip_prefix(&format!("{base}-s"))
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(0);
-                    format!("{base}-s{:06}", index.saturating_add(1))
-                }
-                _ => base,
-            };
-            let dest = dir.join(format!("{stamp}.sqlite"));
-            let temp = dest.with_extension("tmp");
-            let result = db::backup_to(conn, &temp)
-                .and_then(|_| fs::rename(&temp, &dest).map_err(|_| ApiError::backup()));
-            if result.is_err() {
-                let _ = fs::remove_file(temp);
-            }
-            result?;
-            db::prune_snapshots(&dir)?;
-            Ok(Snapshot {
-                snapshot_at: stamp,
-                path: dest.display().to_string(),
-            })
+            db::save_snapshot(conn, &dir, None)
         })
     }
 
@@ -286,13 +262,7 @@ impl AppState {
             db::get_project(&app, project_id)?;
         }
         let dir = db::backup_dir(&self.data_dir, project_id);
-        Ok(db::prune_snapshots(&dir)?
-            .into_iter()
-            .map(|stamp| Snapshot {
-                path: dir.join(format!("{stamp}.sqlite")).display().to_string(),
-                snapshot_at: stamp,
-            })
-            .collect())
+        Ok(db::list_snapshots(&dir))
     }
 
     /// 恢复本窗口的项目，或在启动时恢复无人持有的项目；不改变任何窗口的归属。
@@ -321,19 +291,7 @@ impl AppState {
             db::get_project(&app, project_id)?
         };
         let dir = db::backup_dir(&self.data_dir, project_id);
-        if Path::new(snapshot_at).file_name().and_then(|s| s.to_str()) != Some(snapshot_at) {
-            return Err(ApiError::backup());
-        }
-        let source = dir.join(format!("{snapshot_at}.sqlite"));
-        if !source.is_file() {
-            return Err(ApiError::backup());
-        }
-
-        // 先在临时 SQLite 库上校验、迁移，不能对原快照或当前库试写。
-        let mut staged = Connection::open("").map_err(|_| ApiError::backup())?;
-        staged
-            .restore("main", &source, None::<fn(Progress)>)
-            .map_err(|_| ApiError::backup())?;
+        let staged = db::stage_snapshot(&dir, snapshot_at)?;
         verify_project(&staged, project_id)?;
         db::migrate(&staged).map_err(|_| ApiError::backup())?;
         let check: String = staged
@@ -342,6 +300,7 @@ impl AppState {
         if check != "ok" {
             return Err(ApiError::backup());
         }
+        db::studio::validate_snapshot(&staged).map_err(|_| ApiError::backup())?;
         let (name, description, updated): (String, String, String) = staged
             .query_row(
                 "SELECT name, description, updated_at FROM project_meta WHERE id = ?1",

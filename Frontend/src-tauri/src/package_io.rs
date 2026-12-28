@@ -43,24 +43,38 @@ async fn run<T: Serialize + Send + 'static>(
 }
 
 fn save_new(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    save_export(path, "json", "项目包", bytes)
+}
+
+/// 项目包和书稿共用独占创建与失败清理；格式与名称由各自命令白名单给出。
+pub(crate) fn save_export(
+    path: &Path,
+    extension: &str,
+    label: &str,
+    bytes: &[u8],
+) -> Result<(), ApiError> {
     if !path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
     {
-        return Err(export_error("请使用 .json 扩展名保存项目包。"));
+        return Err(export_error(format!(
+            "请使用 .{extension} 扩展名保存{label}。"
+        )));
     }
     // 不先判断 exists 再写入。即使用户在系统对话框中选了替换，也不截断已有文件或链接。
     let mut file = File::create_new(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             export_error("同名文件已存在，请换一个文件名。")
         } else {
-            export_error("无法创建项目包，请换一个保存位置。")
+            export_error(format!("无法创建{label}，请换一个保存位置。"))
         }
     })?;
     if file.write_all(bytes).and_then(|_| file.sync_all()).is_err() {
         drop(file);
         let _ = fs::remove_file(path);
-        return Err(export_error("项目包未写完，请检查磁盘空间后重试。"));
+        return Err(export_error(format!(
+            "{label}未写完，请检查磁盘空间后重试。"
+        )));
     }
     Ok(())
 }

@@ -12,7 +12,7 @@ function asking(id: string) {
 </script>
 
 <template>
-  <article class="inspector-scene">
+  <article class="inspector-scene" :data-id="scene.id">
     <label class="field-label">场景标题</label>
     <input v-model="scene.title" type="text" @input="store.scheduleScene(scene.id)">
     <label class="field-label">故事内时间</label>

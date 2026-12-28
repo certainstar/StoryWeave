@@ -169,7 +169,7 @@ fn snapshots_validate_project_identity_and_preserve_other_windows() {
     write(&state, &a, "初稿");
     write(&state, &b, "另一部");
     let first = state.create_backup(&a).unwrap();
-    let other = state.create_backup(&b).unwrap();
+    state.create_backup(&b).unwrap();
     write(&state, &a, "续写");
     let second = state.create_backup(&a).unwrap();
     assert_ne!(first.snapshot_at, second.snapshot_at);
@@ -179,7 +179,9 @@ fn snapshots_validate_project_identity_and_preserve_other_windows() {
         .restore_backup("right", &a, &first.snapshot_at)
         .is_err());
     let dir = db::backup_dir(&root.0, &a);
-    fs::copy(&other.path, dir.join("wrong.sqlite")).unwrap();
+    state
+        .with_project(&b, |c| db::backup_to(c, &dir.join("wrong.sqlite")))
+        .unwrap();
     fs::write(dir.join("broken.sqlite"), b"broken").unwrap();
     for stamp in ["wrong", "broken", "../other"] {
         assert_eq!(
@@ -211,6 +213,211 @@ fn snapshots_validate_project_identity_and_preserve_other_windows() {
     }
     assert_eq!(state.list_backups(&b).unwrap().len(), 10);
     assert!(Path::new(&first.path).is_file());
+}
+
+#[test]
+fn incremental_snapshots_share_blocks_and_survive_pruning_and_corruption() {
+    let root = Workspace::new();
+    let state = root.start();
+    let id = create(&state);
+    state.claim("editor", &id).unwrap();
+    let dir = db::backup_dir(&root.0, &id);
+    state
+        .with_project(&id, |c| {
+            c.execute_batch("CREATE TABLE payload AS SELECT randomblob(1048576) AS bytes;")
+                .unwrap();
+            db::backup_to(c, &dir.join("20200101T000000Z.sqlite"))
+        })
+        .unwrap();
+    let first = state.create_backup(&id).unwrap();
+    let pack = Connection::open(&first.path).unwrap();
+    let counts = || {
+        pack.query_row(
+            "SELECT count(*), sum(length(data)), (SELECT count(*) FROM entries) FROM blocks",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, usize>(0)?,
+                    r.get::<_, usize>(1)?,
+                    r.get::<_, usize>(2)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let initial = counts();
+    state.create_backup(&id).unwrap();
+    assert_eq!(counts(), initial);
+    write(&state, &id, "改动");
+    state.create_backup(&id).unwrap();
+    let changed = counts();
+    assert!(changed.0 > initial.0 && changed.1 - initial.1 < 128 * 1024);
+    println!(
+        "首份压缩块 {} B，新增笔记后增加 {} B",
+        initial.1,
+        changed.1 - initial.1
+    );
+    state
+        .restore_backup("editor", &id, "20200101T000000Z")
+        .unwrap();
+    assert!(titles(&state, &id).is_empty());
+    for i in 0..12 {
+        write(&state, &id, &format!("第{i}条"));
+        state.create_backup(&id).unwrap();
+    }
+    let snapshots = state.list_backups(&id).unwrap();
+    assert_eq!(snapshots.len(), 10);
+    assert!(!dir.join("20200101T000000Z.sqlite").exists());
+    assert_eq!(
+        pack.query_row(
+            "SELECT count(*) FROM blocks WHERE hash NOT IN (SELECT hash FROM entries)",
+            [],
+            |r| r.get::<_, usize>(0)
+        )
+        .unwrap(),
+        0
+    );
+    state
+        .restore_backup("editor", &id, &snapshots[9].snapshot_at)
+        .unwrap();
+    assert_eq!(titles(&state, &id).len(), 3);
+    state
+        .restore_backup("editor", &id, &snapshots[0].snapshot_at)
+        .unwrap();
+    assert_eq!(titles(&state, &id).len(), 12);
+    pack.execute(
+        "UPDATE blocks SET data=x'00' WHERE hash IN (SELECT hash FROM entries WHERE pos=0)",
+        [],
+    )
+    .unwrap();
+    assert!(state
+        .restore_backup("editor", &id, &snapshots[9].snapshot_at)
+        .is_err());
+    assert_eq!(titles(&state, &id).len(), 12);
+}
+
+#[test]
+fn failed_snapshot_commit_preserves_existing_versions_and_wal_content() {
+    let root = Workspace::new();
+    let state = root.start();
+    let id = create(&state);
+    state.claim("editor", &id).unwrap();
+    state
+        .with_project(&id, |conn| {
+            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    write(&state, &id, "只在 WAL 中");
+    let first = state.create_backup(&id).unwrap();
+    let pack = Connection::open(&first.path).unwrap();
+    let blocks = || {
+        pack.query_row("SELECT count(*) FROM blocks", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let original = blocks();
+    pack.execute_batch(
+        "CREATE TRIGGER fail_snapshot BEFORE INSERT ON snapshots
+         BEGIN SELECT RAISE(ABORT, 'test abort'); END;",
+    )
+    .unwrap();
+    write(&state, &id, "不应留下未提交的块");
+    assert_eq!(state.create_backup(&id).unwrap_err().code, "BACKUP_ERROR");
+    assert_eq!(blocks(), original);
+    assert_eq!(state.list_backups(&id).unwrap().len(), 1);
+    state
+        .restore_backup("editor", &id, &first.snapshot_at)
+        .unwrap();
+    assert_eq!(titles(&state, &id), ["只在 WAL 中"]);
+}
+
+#[test]
+fn workspace_creation_is_atomic_and_settings_are_project_local() {
+    let root = Workspace::new();
+    let state = root.start();
+    let dir = db::project_dir(&root.0);
+    let create_with = |views: &[String]| {
+        db::create_project_with_views(&state.app.lock().unwrap(), &dir, "工作台", "", Some(views))
+    };
+    assert!(create_with(&["unknown".into()]).is_err());
+    assert!(db::list_projects(&state.app.lock().unwrap())
+        .unwrap()
+        .is_empty());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    let a = create_with(&["overview".into(), "world".into()])
+        .unwrap()
+        .id;
+    let b = create(&state);
+    state.claim("left", &a).unwrap();
+    state.claim("right", &b).unwrap();
+    let settings = |conn: &Connection| db::studio::get(conn, "settings", "workspace");
+    assert_eq!(
+        state
+            .with_owned_project("left", &a, settings)
+            .unwrap()
+            .unwrap(),
+        r#"{"views":["overview","world"]}"#
+    );
+    assert!(state.with_owned_project("right", &a, settings).is_err());
+    assert_eq!(
+        state.with_owned_project("right", &b, settings).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn studio_snapshots_round_trip_and_failed_restore_does_not_overwrite() {
+    let root = Workspace::new();
+    let state = root.start();
+    let id = create(&state);
+    state.claim("editor", &id).unwrap();
+    state
+        .with_project(&id, db::studio::tests::populate)
+        .unwrap();
+    let export = || {
+        state
+            .with_project(&id, |conn| Ok(crate::transfer::export(conn).unwrap()))
+            .unwrap()
+    };
+    let before = export();
+    let snapshot = state.create_backup(&id).unwrap();
+    state
+        .with_project(&id, |conn| db::studio::delete(conn, "map", "m"))
+        .unwrap();
+    assert_ne!(export(), before);
+    state
+        .restore_backup("editor", &id, &snapshot.snapshot_at)
+        .unwrap();
+    assert_eq!(export(), before);
+    // 用旧版独立文件模拟损坏的底图与缺表；不能直接改共享快照库。
+    let legacy = db::backup_dir(&root.0, &id).join("20200101T000000Z.sqlite");
+    state
+        .with_project(&id, |c| db::backup_to(c, &legacy))
+        .unwrap();
+    let copy = db::connect(&legacy).unwrap();
+    copy.execute("UPDATE studio SET data='{}' WHERE kind='asset'", [])
+        .unwrap();
+    assert!(state
+        .restore_backup("editor", &id, "20200101T000000Z")
+        .is_err());
+    assert_eq!(export(), before);
+    copy.execute_batch("DROP TABLE studio").unwrap();
+    assert!(state
+        .restore_backup("editor", &id, "20200101T000000Z")
+        .is_err());
+    assert_eq!(export(), before);
+    // 未升级的旧快照只在临时库上迁移，原快照保持原版本。
+    copy.execute_batch("DELETE FROM schema_migrations WHERE version=5;")
+        .unwrap();
+    state
+        .restore_backup("editor", &id, "20200101T000000Z")
+        .unwrap();
+    assert!(!copy.table_exists(None, "studio").unwrap());
+    assert!(state
+        .with_project(&id, db::studio::list)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]

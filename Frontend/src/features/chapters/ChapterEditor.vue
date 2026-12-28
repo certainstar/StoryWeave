@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { ListPlus, Pin, Search, SlidersHorizontal } from "lucide-vue-next"
+import { ChevronDown, ChevronLeft, ChevronRight, ListPlus, Pin, Search, SlidersHorizontal } from "lucide-vue-next"
 import AppIcon from "../../components/ui/AppIcon.vue"
 import { ageLabel, storyAge } from "../../domain/storyDate"
 import { useWorkspace } from "../../stores/workspace"
 import { useInspector } from "../shell/inspectorContext"
-import EditorInsert from "./EditorInsert.vue"
+import EditorPicker from "./EditorPicker.vue"
+import { neighboringChapters, type ChapterLink } from "./chapterNavigation"
+import { insertOptions, insertText } from "./editorToolbar"
 import EditorRevision from "./EditorRevision.vue"
 import EditorSettings from "./EditorSettings.vue"
 import { useEditorPreferences } from "./editorPreferences"
@@ -16,17 +18,20 @@ const props = defineProps<{
   chapterId: string
   chapterTitle: string
   chapterNumber: number
+  chapters: ChapterLink[]
+  switching: boolean
   content: string
   fullscreen?: boolean
 }>()
-const emit = defineEmits<{ input: [string]; exitFullscreen: []; toggleFullscreen: [] }>()
+const emit = defineEmits<{ input: [string]; exitFullscreen: []; toggleFullscreen: []; navigate: [id: string] }>()
 
 const store = useWorkspace()
 const inspector = useInspector()
 const prefs = useEditorPreferences()
 const shell = ref<HTMLElement>()
 const popover = ref<HTMLElement>()
-const panel = ref<"insert" | "settings" | "revise">()
+const panel = ref<"insert" | "settings" | "revise" | "directory">()
+const adjacent = computed(() => neighboringChapters(props.chapters, props.chapterId))
 const revision = ref<InstanceType<typeof EditorRevision>>()
 const mode = ref<RevisionMode>("find")
 const modes = { find: "查找", replace: "替换", repeat: "查重词" } as const
@@ -40,12 +45,15 @@ const sceneId = ref("")
 const scenes = computed(() => store.scenes
   .filter(scene => scene.chapterId === props.chapterId)
   .sort((a, b) => a.sortOrder - b.sortOrder))
+const charactersEnabled = computed(() => store.enabled("characters"))
+const characters = computed(() => charactersEnabled.value ? store.characters : [])
+const options = computed(() => insertOptions(characters.value, scenes.value))
 const basis = computed<AgeBasis>(() => {
   const scene = scenes.value.find(item => item.id === sceneId.value)
   if (scene) return { label: `场景「${scene.title}」`, date: scene.storyDate }
   return { label: "章节日期", date: store.chapters.find(item => item.id === props.chapterId)?.storyDate }
 })
-const people = computed(() => store.characters.map(person => ({
+const people = computed(() => characters.value.map(person => ({
   id: person.id, name: person.name, aliases: [...person.aliases], role: person.role, status: person.status,
   personality: person.personality, goal: person.goal, background: person.background, birthDate: person.birthDate,
 })))
@@ -63,12 +71,12 @@ const { host, view, total, selected, closeAssist } = useChapterEditor({
 watch(scenes, list => {
   if (!list.some(scene => scene.id === sceneId.value)) sceneId.value = ""
 })
-watch(() => prefs.assist, enabled => {
+watch(() => charactersEnabled.value && prefs.assist, enabled => {
   if (!enabled) pinnedId.value = ""
 })
 
 function inspect(id: string) {
-  inspector.inspect({ kind: "character", id })
+  if (charactersEnabled.value) inspector.inspect({ kind: "character", id })
 }
 
 function revise(next: RevisionMode) {
@@ -82,6 +90,19 @@ function closePanel() {
   panel.value = undefined
   view.value?.focus()
 }
+
+function navigate(id?: string) {
+  if (!id || props.switching || view.value?.compositionStarted) return
+  closeAssist()
+  closePanel()
+  if (id !== props.chapterId) emit("navigate", id)
+}
+
+function insert(text: string) {
+  if (view.value && insertText(view.value, text)) closePanel()
+}
+
+defineExpose({ focus: () => view.value?.focus() })
 
 function togglePanel(next: NonNullable<typeof panel.value>) {
   if (panel.value === next) closePanel()
@@ -144,9 +165,17 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onDocKey))
   <div ref="shell" class="editor-shell" :class="{ 'is-fullscreen': fullscreen }"
     :style="{ '--prose-size': `${prefs.fontSize}px`, '--prose-width': `${prefs.columns}em`, '--prose-leading': prefs.lineHeight }">
     <div class="editor-toolbar" role="group" aria-label="正文工具">
-      <div class="manuscript-title">
-        <span>第 {{ chapterNumber }} 章</span>
-        <strong :title="chapterTitle">{{ chapterTitle }}</strong>
+      <div class="chapter-navigation">
+        <button type="button" class="editor-command" aria-label="上一章" :disabled="switching || !adjacent.previous"
+          @click="navigate(adjacent.previous)"><ChevronLeft :size="16" /></button>
+        <button class="manuscript-title" type="button" :aria-expanded="panel === 'directory'" :disabled="switching"
+          :aria-label="`章节目录，第 ${chapterNumber} 章 ${chapterTitle}`" @click="togglePanel('directory')">
+          <span class="chapter-index">第 {{ chapterNumber }} 章</span>
+          <strong :title="chapterTitle">{{ chapterTitle }}</strong>
+          <ChevronDown :size="14" />
+        </button>
+        <button type="button" class="editor-command" aria-label="下一章" :disabled="switching || !adjacent.next"
+          @click="navigate(adjacent.next)"><ChevronRight :size="16" /></button>
       </div>
       <span class="editor-meta"><span v-if="selected">选中 {{ selected }}</span>{{ total }} 字</span>
       <button v-for="group in groups" :key="group.id" type="button" class="editor-command"
@@ -166,10 +195,12 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onDocKey))
         </div>
         <EditorRevision ref="revision" :key="mode" :view="view" :mode="mode" @close="closePanel" />
     </div>
-    <div v-else-if="view && panel" ref="popover" class="editor-popover" :class="`is-${panel}`"
-      role="group" :aria-label="panel === 'settings' ? '写作设置面板' : '快速插入'">
-      <EditorSettings v-if="panel === 'settings'" v-model:scene-id="sceneId" :prefs="prefs" :scenes="scenes" @close="closePanel" />
-      <EditorInsert v-else :view="view" :scenes="scenes" @close="closePanel" />
+    <div v-else-if="view && panel" :key="panel" ref="popover" class="editor-popover" :class="`is-${panel}`"
+      role="group" :aria-label="panel === 'settings' ? '写作设置面板' : panel === 'directory' ? '切换章节' : '快速插入'">
+      <EditorSettings v-if="panel === 'settings'" v-model:scene-id="sceneId" :prefs="prefs" :scenes="scenes"
+        :characters-enabled="charactersEnabled" @close="closePanel" />
+      <EditorPicker v-else-if="panel === 'directory'" :chapters="chapters" :current-id="chapterId" @pick="navigate" @close="closePanel" />
+      <EditorPicker v-else :options="options" :scenes-only="!charactersEnabled" @pick="insert" @close="closePanel" />
     </div>
     <div v-if="pinned" class="editor-pinned" @mousedown.prevent>
       <Pin :size="15" />

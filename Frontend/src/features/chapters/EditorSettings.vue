@@ -5,7 +5,7 @@ import SwSelect from "../../components/ui/SwSelect.vue"
 import type { Scene } from "../../domain/types"
 import { defaults, type EditorPreferences } from "./editorPreferences"
 
-const props = defineProps<{ prefs: EditorPreferences; scenes: Scene[] }>()
+const props = defineProps<{ prefs: EditorPreferences; scenes: Scene[]; charactersEnabled: boolean }>()
 defineEmits<{ close: [] }>()
 const sceneId = defineModel<string>("sceneId", { required: true })
 const dateOptions = computed(() => [
@@ -40,9 +40,9 @@ const sliders = [
       <label><input v-model="prefs.indent" type="checkbox">首行缩进两字</label>
       <label><input v-model="prefs.pairs" type="checkbox">中文标点配对</label>
       <label><input v-model="prefs.typewriter" type="checkbox">打字机滚动</label>
-      <label><input v-model="prefs.assist" type="checkbox">人物写作辅助</label>
+      <label v-if="charactersEnabled"><input v-model="prefs.assist" type="checkbox">人物写作辅助</label>
     </div>
-    <div v-if="prefs.assist && scenes.length" class="basis">
+    <div v-if="charactersEnabled && prefs.assist && scenes.length" class="basis">
       <span>年龄依据</span>
       <SwSelect v-model="sceneId" compact :options="dateOptions" aria-label="年龄计算依据">
         <template #icon><CalendarDays :size="15" aria-hidden="true" /></template>

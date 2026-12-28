@@ -1,24 +1,31 @@
+.overview-intro {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  .lede { margin: 0; overflow-wrap: anywhere; }
+  button { display: inline-flex; align-items: center; gap: 6px; }
+}
+
 .overview-stats {
   margin: 8px 0 22px;
 }
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 16px 0;
+  padding: 20px 0;
+  background: var(--sheet);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .stat {
-  padding: 16px 16px 14px;
-  background: var(--sheet);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  transition: border-color 0.18s ease, transform 0.18s ease;
-}
-
-.stat:hover {
-  border-color: color-mix(in srgb, var(--seal) 25%, var(--line));
+  padding-inline: clamp(14px, 3vw, 36px);
+  &:not(:first-child) { border-left: 1px solid var(--line); }
 }
 
 .stat b {
@@ -37,53 +44,32 @@
   letter-spacing: 0.08em;
 }
 
-.shortcut-grid {
+.overview-links {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
-  margin-top: 8px;
-}
-
-.shortcut-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 14px;
-  border: 1px solid var(--line);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  column-gap: 32px;
+  padding: 8px 20px;
   border-radius: var(--radius);
-  background:
-    linear-gradient(160deg, color-mix(in srgb, var(--seal) 6%, transparent), transparent 55%),
-    var(--sheet);
-  box-shadow: var(--shadow);
+  background: color-mix(in srgb, var(--sheet) 94%, transparent);
+}
+
+.overview-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 17px 6px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
   text-align: left;
-  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
-}
-
-.shortcut-card:hover {
-  border-color: color-mix(in srgb, var(--seal) 40%, var(--line));
-  transform: translateY(-2px);
-  box-shadow: 0 14px 28px color-mix(in srgb, var(--ink) 8%, transparent);
-}
-
-.shortcut-card:active {
-  transform: translateY(0);
-}
-
-.shortcut-value {
-  font-family: var(--serif);
-  font-size: 28px;
-  color: color-mix(in srgb, var(--seal) 80%, var(--ink));
-  line-height: 1;
-}
-
-.shortcut-card strong {
-  font-family: var(--serif);
-  letter-spacing: 0.08em;
-}
-
-@media (max-width: 720px) {
-  .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  transition: background 160ms ease;
+  strong { font: 600 16px var(--serif); }
+  svg { color: var(--seal); }
+  .shortcut-value, .hint { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .hint { margin-left: auto; }
+  &:hover, &:focus-visible {
+    background: var(--wash);
+    .hint { color: var(--ink); }
   }
 }

@@ -21,10 +21,8 @@ function back() {
         </button>
       </UiTooltip>
     </header>
-    <main class="workspace">
-      <div class="workspace-scroll settings-page">
-        <slot />
-      </div>
+    <main class="settings-page">
+      <slot />
     </main>
   </div>
 </template>

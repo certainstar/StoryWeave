@@ -2,6 +2,7 @@
 import type { Chapter, Scene } from "../../../domain/types"
 import { toggleId } from "./inspectorForm"
 import VocabField from "../../../components/ui/VocabField.vue"
+import StudioBacklinks from "../../world/StudioBacklinks.vue"
 import InspectorDateField from "./InspectorDateField.vue"
 import InspectorDelete from "./InspectorDelete.vue"
 import InspectorSceneRow from "./InspectorSceneRow.vue"
@@ -31,6 +32,7 @@ const store = useWorkspace()
     <button class="btn" type="button" @click="store.moveChapter(chapter.id, -1)">上移</button>
     <button class="btn" type="button" @click="store.moveChapter(chapter.id, 1)">下移</button>
   </div>
+  <StudioBacklinks kind="chapter" :id="chapter.id" />
   <p class="field-label">出场人物</p>
   <div class="stack">
     <label v-for="person in store.characters" :key="person.id" class="check">

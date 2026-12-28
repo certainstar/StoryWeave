@@ -62,21 +62,37 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 9px 14px 9px 22px;
+  padding: 9px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
 }
 
-.manuscript-title {
+.chapter-navigation {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  .editor-command { padding: 0 6px; min-width: 28px; }
+  button:disabled { color: var(--muted); opacity: .4; cursor: default; background: none; }
+}
+
+.manuscript-title {
+  min-width: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
   font-family: var(--serif);
   white-space: nowrap;
   overflow: hidden;
-  span { color: var(--muted); font-size: 14px; }
-  strong { overflow: hidden; text-overflow: ellipsis; font-size: 18px; letter-spacing: .06em; }
+  &:hover, &[aria-expanded="true"] { background: var(--wash); }
+  svg { color: var(--muted); flex: none; transition: transform .16s; }
+  &[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .chapter-index { color: var(--muted); }
+  strong { overflow: hidden; text-overflow: ellipsis; font-size: 18px; line-height: 1.5; letter-spacing: .06em; }
 }
 
 .editor-meta {
@@ -125,9 +141,10 @@
   border-radius: 16px;
   box-shadow: 0 10px 36px color-mix(in srgb, var(--ink) 12%, transparent), var(--shadow);
   &.is-insert { right: clamp(12px, 100% - 368px, 64px); }
+  &.is-directory { right: auto; left: 12px; }
 }
 
-@container writing-tools (width < 600px) {
+@container writing-tools (width < 680px) {
   .editor-command > span { display: none; }
   .editor-command { padding: 0 7px; }
   .editor-meta { text-align: right; line-height: 16px; }
@@ -135,9 +152,13 @@
   .editor-meta > span::after { content: none; }
 }
 
-@container writing-tools (width < 390px) {
-  .manuscript-title span { display: none; }
+@container writing-tools (width < 480px) {
+  .manuscript-title .chapter-index { display: none; }
   .editor-meta { margin-right: 0; padding-right: 6px; }
+}
+
+@container writing-tools (width < 355px) {
+  .chapter-navigation .editor-command { display: none; }
 }
 
 .editor-panel, .editor-pinned {

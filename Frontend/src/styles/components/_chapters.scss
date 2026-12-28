@@ -415,17 +415,40 @@
   height: 100%;
 }
 
-.chapter-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
-  outline: none;
+.chapter-tools > .btn.primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  border-radius: 10px;
+  white-space: nowrap;
 }
 
-.chapter-grid:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--seal) 20%, transparent);
-  border-radius: var(--radius);
+// 章号沿用一套中西文无衬线字形，避免标题宋体的下伸数字与“第、章”错位。
+.chapter-index {
+  flex: none;
+  white-space: nowrap;
+  font: 500 14px/1.5 var(--sans);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: normal;
+  color: var(--seal);
+}
+
+.chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.chapter-card, .chapter-row {
+  min-width: 0;
+  text-align: left;
+  cursor: grab;
+
+  strong { font: 600 16px/1.5 var(--serif); }
+  &.is-dragging { opacity: .55; cursor: grabbing; }
+  &.is-drop-target { outline: 2px dashed var(--seal); outline-offset: -3px; }
 }
 
 .chapter-card {
@@ -437,9 +460,8 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--sheet);
-  text-align: left;
+  overflow-wrap: anywhere;
   box-shadow: var(--shadow);
-  cursor: grab;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
@@ -447,25 +469,64 @@
   border-color: color-mix(in srgb, var(--seal) 30%, var(--line));
 }
 
-.chapter-card[aria-selected="true"] {
+.chapter-card[aria-current="true"] {
   border-color: var(--seal);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--seal) 14%, transparent), var(--shadow);
 }
 
-.chapter-card.is-dragging {
-  opacity: 0.55;
-  cursor: grabbing;
+.chapter-catalog {
+  position: relative;
+  container: chapter-catalog / inline-size;
+  max-height: clamp(144px, 30vh, 320px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sheet);
 }
 
-.chapter-index {
-  display: block;
-  font-family: var(--serif);
-  color: var(--seal);
-  font-size: 12px;
-  letter-spacing: 0.06em;
+.chapter-row {
+  display: grid;
+  grid-template-columns: 16px 5em minmax(0, 1fr) minmax(0, 1.25fr) 6em;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 16px 8px 12px;
+  font-size: 14px;
+  border: none;
+  background: transparent;
+  transition: background-color 160ms ease;
+
+  & + & { border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent); }
+  > :not(.chapter-grip) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chapter-grip { display: flex; color: color-mix(in srgb, var(--muted) 60%, var(--line)); }
+  .chapter-summary, .chapter-status { color: var(--muted); }
+  .chapter-status { text-align: right; }
+  &:hover { background: color-mix(in srgb, var(--wash) 75%, transparent); }
+  &:hover .chapter-grip, &:focus-visible .chapter-grip { color: var(--seal); }
+  &[aria-current="true"] {
+    background: color-mix(in srgb, var(--seal) 9%, var(--sheet));
+    box-shadow: inset 3px 0 var(--seal);
+  }
 }
 
-.chapter-card strong {
-  font-family: var(--serif);
-  font-size: 16px;
+.app .chapter-row:focus-visible { outline-offset: -3px; }
+
+@container chapter-catalog (width < 570px) {
+  .chapter-row {
+    grid-template-columns: 16px 5em minmax(0, 1fr) 5em;
+    gap: 8px;
+    .chapter-summary { display: none; }
+  }
+}
+
+@container chapter-catalog (width < 340px) {
+  .chapter-row {
+    grid-template-columns: 5em minmax(0, 1fr) 4em;
+    padding-inline: 10px;
+    .chapter-grip { display: none; }
+  }
 }

@@ -14,6 +14,9 @@ const dragId = ref("")
 
 const scenes = computed(() => scenesForChapter(store.scenes, props.chapterId))
 const expanded = ref(false)
+watch(() => store.createdTarget, target => {
+  if (target?.kind === "scene" && scenes.value.some(scene => scene.id === target.id)) expanded.value = true
+})
 watch(() => store.selection, target => {
   if (target?.kind === "scene" && scenes.value.some(scene => scene.id === target.id)) expanded.value = true
 }, { immediate: true })

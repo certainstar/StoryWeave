@@ -2,8 +2,11 @@ import { defineStore } from "pinia"
 import { computed, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { createSaveQueue } from "./saveQueue"
+import { createStudio } from "./studio"
+import { KIND_VIEW, normalizeViews, readStudio, viewForKind, type StudioKind } from "../domain/studio"
+import { useFeedback } from "./feedback"
 import { migrateThemeId, THEME_IDS, THEME_LABEL } from "../domain/themes"
-import { mergeVocab } from "../domain/vocab"
+import { mergeVocab, prependVocabLabel } from "../domain/vocab"
 import type {
   Chapter,
   Character,
@@ -33,6 +36,7 @@ export type Selection =
   | null
 
 const SAVE_DELAY = 800
+const NEW_CHARACTER = "new-character"
 const SLOW_WRITE_DELAY = 400
 const THEMES = THEME_IDS
 
@@ -60,12 +64,16 @@ export const useWorkspace = defineStore("workspace", () => {
   const project = ref<ProjectSummary | null>(null)
   /** 人物列表。 */
   const characters = ref<Character[]>([])
+  // 未建档时只供详情栏编辑，不进入列表、搜索、人物补全或项目导出。
+  const characterDraft = ref<Character | null>(null)
+  const creatingCharacter = ref(false)
   /** 关系列表。 */
   const relations = ref<Relation[]>([])
   /** 事件列表。 */
   const events = ref<StoryEvent[]>([])
   /** 故事线列表。 */
   const arcs = ref<StoryArc[]>([])
+  const arcEventsBusy = ref<string[]>([])
   /** 章节列表。 */
   const chapters = ref<Chapter[]>([])
   /** 场景列表。 */
@@ -80,6 +88,8 @@ export const useWorkspace = defineStore("workspace", () => {
   const snapshots = ref<Snapshot[]>([])
   /** 当前选择的功能栏。 */
   const selection = ref<Selection>(null)
+  /** 仅由用户成功创建时发出，目标工作区渲染后消费，不从项目数据推断。 */
+  const createdTarget = ref<Selection>(null)
   /** 递增时请求工作台展开详情栏（由 Workbench 监听）。 */
   const inspectorRequest = ref(0)
   /** 关系草稿。 */
@@ -96,8 +106,14 @@ export const useWorkspace = defineStore("workspace", () => {
   const notice = ref("")
   /** 人物过滤条件。 */
   const characterFilter = ref("")
-  /** 状态过滤条件。 */
-  const statusFilter = ref("全部")
+  const statusFilter = ref("")
+  const roleFilter = ref("")
+
+  function clearCharacterFilters() {
+    characterFilter.value = ""
+    statusFilter.value = ""
+    roleFilter.value = ""
+  }
   /** 隐藏类型列表。 */
   const hiddenTypes = ref<string[]>([])
   /** 搜索结果列表。 */
@@ -109,16 +125,29 @@ export const useWorkspace = defineStore("workspace", () => {
   /** 离开页面时的草稿策略。 */
   const leaveDraft = ref<LeaveDraft>("autosave")
   const dirtyNodes = new Set<string>()
-  const saves = createSaveQueue(SAVE_DELAY, () => {
+  const saves = createSaveQueue(SAVE_DELAY, cancelled => {
     const failure = saves.failure
     canRetrySave.value = !!failure
     if (failure) fail(failure.error)
     else if (saves.pending) {
       savePhase.value = saves.writing ? "writing" : "queued"
       notice.value = ""
+    } else if (cancelled) {
+      savePhase.value = savedAt.value ? "saved" : "idle"
+      notice.value = ""
     } else markSaved()
   })
   const queue = saves.schedule
+  const studio = createStudio({ repo, router, project, saves, serialize: serializeProjectChange, fail, markSaved })
+  const { enabled, showModules, studioTarget } = studio.api
+  let searchVersion = 0
+  watch(studio.api.enabledViews, () => {
+    searchVersion++
+    searchHits.value = []
+    searchOpen.value = false
+    if (selection.value && !enabled(KIND_VIEW[selection.value.kind])) selection.value = null
+    if (studioTarget.value && !enabled(KIND_VIEW[studioTarget.value.kind])) studioTarget.value = null
+  })
 
   // 防抖等待不计入慢写；在途追加编辑也不重置计时。
   watch(savePhase, (phase, _, onCleanup) => {
@@ -287,13 +316,13 @@ export const useWorkspace = defineStore("workspace", () => {
   }
 
   /** 创建项目。 */
-  async function createProject(name: string, description: string) {
-    return createAndOpen(name, description)
+  async function createProject(name: string, description: string, views?: ViewId[]) {
+    return createAndOpen(name, description, undefined, normalizeViews(views))
   }
 
-  async function createAndOpen(name: string, description: string, initialize?: (id: string) => Promise<void>) {
+  async function createAndOpen(name: string, description: string, initialize?: (id: string) => Promise<void>, views?: ViewId[]) {
     const opened = await replaceProject(async () => {
-      const { id } = await repo.projectCreate(name, description)
+      const { id } = await repo.projectCreate(name, description, views)
       const summary = await requestOpen(id)
       if (summary && initialize) await initialize(id)
       await refreshRecent()
@@ -329,11 +358,13 @@ export const useWorkspace = defineStore("workspace", () => {
   }
 
   function resetProjectUi() {
+    arcEventsBusy.value = []
+    characterDraft.value = null
+    createdTarget.value = null
     selection.value = null
     draft.value = null
     confirm.value = null
-    characterFilter.value = ""
-    statusFilter.value = "全部"
+    clearCharacterFilters()
     hiddenTypes.value = []
     searchHits.value = []
     searchOpen.value = false
@@ -349,7 +380,7 @@ export const useWorkspace = defineStore("workspace", () => {
     const version = saves.version
     const [
       nextCharacters, nextRelations, nextEvents, nextArcs, nextChapters,
-      nextNotes, nextLayout, nextSnapshots, nextVocab,
+      nextNotes, nextLayout, nextSnapshots, nextVocab, studioRows,
     ] = await Promise.all([
       repo.characterList(id),
       repo.relationList(id),
@@ -360,7 +391,9 @@ export const useWorkspace = defineStore("workspace", () => {
       repo.graphLayoutGet(id),
       repo.backupList(id),
       repo.vocabListForProject(id),
+      repo.studioList(id),
     ])
+    const nextStudio = readStudio(studioRows)
     const groups = await Promise.all(nextChapters.map((chapter) => repo.sceneList(id, chapter.id)))
     // 读库期间仍可编辑旧页面；不得用旧读数回填新编辑，也不能将任务带入下一项目。
     if (saves.pending && !(await flushPending())) return false
@@ -370,6 +403,7 @@ export const useWorkspace = defineStore("workspace", () => {
       resetProjectUi()
     }
     project.value = { ...summary }
+    studio.replace(nextStudio)
     characters.value = nextCharacters
     relations.value = nextRelations
     events.value = nextEvents
@@ -443,6 +477,7 @@ export const useWorkspace = defineStore("workspace", () => {
       if (draft.value !== approvedDraft && !confirmDiscardRelation()) return false
       resetProjectUi()
       project.value = null
+      studio.replace()
       characters.value = []
       relations.value = []
       events.value = []
@@ -465,7 +500,13 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   async function select(next: Selection, view?: ViewId) {
+    if (view && !enabled(view)) {
+      await showModules()
+      return
+    }
     if (!(await guardLeave())) return
+    studioTarget.value = null
+    createdTarget.value = null
     selection.value = next
     confirm.value = null
     if (view && project.value) {
@@ -476,6 +517,23 @@ export const useWorkspace = defineStore("workspace", () => {
         },
       })
     }
+  }
+
+  async function openStudio(kind: StudioKind, id = "", featureId?: string) {
+    const owner = project.value
+    const view = KIND_VIEW[kind]
+    if (!enabled(view)) {
+      await showModules()
+      return
+    }
+    if (!owner || !await guardLeave() || owner !== project.value) return
+    if (router.currentRoute.value.name !== view &&
+        await router.push({ name: view, params: { id: owner.id } })) return
+    if (owner !== project.value) return
+    createdTarget.value = null
+    selection.value = null
+    confirm.value = null
+    studioTarget.value = { kind, id, featureId }
   }
 
   /** 删除当前或指定项目。 */
@@ -508,9 +566,48 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   function scheduleCharacter(id: string) {
+    if (!id) {
+      const person = characterDraft.value
+      if (!person) return
+      if (!person.name.trim() && !creatingCharacter.value) {
+        saves.cancelPending(NEW_CHARACTER)
+        return
+      }
+      queue(NEW_CHARACTER, async isCurrent => {
+        if (person !== characterDraft.value || person.id || !person.name.trim()) return
+        creatingCharacter.value = true
+        try {
+          const saved = await repo.characterCreate(projectId(), person.name.trim(), person.birthDate, {
+            aliases: [...person.aliases], role: person.role, status: person.status,
+            appearance: person.appearance, personality: person.personality, goal: person.goal,
+            background: person.background, notes: person.notes,
+          })
+          // 保留同一编辑对象和输入焦点；在途修改归入真实 ID 的更新，不重复创建。
+          person.id = saved.id
+          person.createdAt = saved.createdAt
+          person.updatedAt = saved.updatedAt
+          if (isCurrent()) person.name = saved.name
+          vocab.value = prependVocabLabel(vocab.value, "characterStatus", saved.status)
+          characters.value.push(person)
+          characterDraft.value = null
+          if (selection.value?.kind === "character" && !selection.value.id) {
+            selection.value.id = saved.id
+            createdTarget.value = { kind: "character", id: saved.id }
+          }
+          if (!isCurrent()) scheduleCharacter(saved.id)
+        } finally {
+          creatingCharacter.value = false
+        }
+      })
+      return
+    }
     queue(`character:${id}`, async () => {
       const current = characters.value.find((item) => item.id === id)
       if (!current) return
+      // 首次建档请求发出后，用户仍可能在草稿上输入新的自定义状态。
+      if (!vocab.value.characterStatus.includes(current.status)) {
+        await ensureVocabLabel("characterStatus", current.status)
+      }
       const saved = await repo.characterUpdate(projectId(), current)
       current.updatedAt = saved.updatedAt
     })
@@ -632,48 +729,77 @@ export const useWorkspace = defineStore("workspace", () => {
     inspectorRequest.value += 1
   }
 
-  /** 创建人物。 */
+  async function createRecord<T extends { id: string }>(
+    kind: NonNullable<Selection>["kind"], view: ViewId, items: T[], create: (id: string) => Promise<T>,
+  ) {
+    if (!enabled(view)) {
+      await showModules()
+      return
+    }
+    const owner = project.value
+    if (!owner || !await guardLeave() || owner !== project.value) return
+    try {
+      const created = await create(owner.id)
+      if (owner !== project.value) return
+      items.push(created)
+      markSaved()
+      if (router.currentRoute.value.name !== view && await router.push({ name: view, params: { id: owner.id } })) return
+      if (owner !== project.value) return
+      selection.value = { kind, id: created.id }
+      confirm.value = null
+      createdTarget.value = selection.value
+      if (kind === "chapter" || kind === "arc") requestInspectorOpen()
+    } catch (error) {
+      if (owner === project.value) useFeedback().pushToast(error instanceof Error ? error.message : "新建失败，请重试。", "error")
+    }
+  }
+
+  /** 所有新建入口共用一份临时表单；输入有效姓名后才走首次自动保存。 */
   async function createCharacter() {
-    const created = await repo.characterCreate(projectId(), "未命名人物")
-    characters.value.push(created)
-    select({ kind: "character", id: created.id }, "characters")
+    if (!enabled("characters")) {
+      await showModules()
+      return
+    }
+    const owner = project.value
+    if (!owner || !await guardLeave() || owner !== project.value) return
+    if (router.currentRoute.value.name !== "characters" &&
+        await router.push({ name: "characters", params: { id: owner.id } })) return
+    if (owner !== project.value) return
+    characterDraft.value ??= {
+      id: "", name: "", aliases: [], birthDate: null, role: "", appearance: "", personality: "",
+      goal: "", background: "", notes: "", status: "在场", createdAt: "", updatedAt: "",
+    }
+    selection.value = { kind: "character", id: "" }
+    confirm.value = null
+    createdTarget.value = null
     requestInspectorOpen()
-    markSaved()
+  }
+
+  function discardCharacterDraft() {
+    if (creatingCharacter.value || !characterDraft.value) return
+    saves.cancelPending(NEW_CHARACTER)
+    characterDraft.value = null
+    if (selection.value?.kind === "character" && !selection.value.id) selection.value = null
   }
 
   /** 创建事件。 */
   async function createEvent() {
-    const created = await repo.eventCreate(projectId(), "未命名事件")
-    events.value.push(created)
-    select({ kind: "event", id: created.id }, "timeline")
-    markSaved()
+    await createRecord("event", "timeline", events.value, id => repo.eventCreate(id, "未命名事件"))
   }
 
   /** 创建章节。 */
   async function createChapter() {
-    const created = await repo.chapterCreate(projectId(), "未命名章节")
-    chapters.value.push(created)
-    select({ kind: "chapter", id: created.id }, "chapters")
-    requestInspectorOpen()
-    markSaved()
+    await createRecord("chapter", "chapters", chapters.value, id => repo.chapterCreate(id, "未命名章节"))
   }
 
   /** 创建故事线。 */
   async function createArc() {
-    const created = await repo.arcCreate(projectId(), "未命名故事线")
-    arcs.value.push(created)
-    select({ kind: "arc", id: created.id }, "arcs")
-    requestInspectorOpen()
-    markSaved()
+    await createRecord("arc", "arcs", arcs.value, id => repo.arcCreate(id, "未命名故事线"))
   }
 
   /** 创建笔记。 */
   async function createNote() {
-    const created = await repo.noteCreate(projectId(), "未命名笔记")
-    notes.value.push(created)
-    notes.value.sort((a, b) => a.sortOrder - b.sortOrder)
-    select({ kind: "note", id: created.id }, "notes")
-    markSaved()
+    await createRecord("note", "notes", notes.value, id => repo.noteCreate(id, "未命名笔记"))
   }
 
   /** 重排笔记。 */
@@ -691,13 +817,20 @@ export const useWorkspace = defineStore("workspace", () => {
 
   /** 创建场景。 */
   async function createScene(chapterId: string) {
+    const owner = project.value
     const created = await repo.sceneCreate(projectId(), chapterId, "未命名场景")
+    if (owner !== project.value) return
     scenes.value.push(created)
+    createdTarget.value = { kind: "scene", id: created.id }
     markSaved()
   }
 
   /** 开始编辑关系。更新关系草稿。 */
   async function beginRelation(sourceId = "") {
+    if (!enabled("graph")) {
+      await showModules()
+      return
+    }
     // 先进入图谱，否则路由守卫会把刚创建的关系误认为待丢弃的草稿。
     if (project.value && router.currentRoute.value.name !== "graph") {
       if (await router.push({ name: "graph", params: { id: project.value.id } })) return
@@ -721,13 +854,13 @@ export const useWorkspace = defineStore("workspace", () => {
   async function saveDraft() {
     if (!draft.value) return
     try {
+      const owner = project.value
       const created = await repo.relationCreate(projectId(), draft.value)
+      if (owner !== project.value) return
       relations.value.push(created)
       draft.value = null
-      select({ 
-        kind: "relation", 
-        id: created.id,
-      }, "graph")
+      await select({ kind: "relation", id: created.id })
+      if (selection.value?.id === created.id) createdTarget.value = selection.value
       markSaved()
     } catch (error) {
       fail(error)
@@ -806,18 +939,26 @@ export const useWorkspace = defineStore("workspace", () => {
     await applyChapterOrder(ids)
   }
 
-  /** 设置故事线的事件。 
-   * 
-   * @param id 故事线 ID。
-   * @param eventIds 事件 ID 列表。
-   * 
-   * @returns 无返回值。  
-  */
+  /** 侧栏和主列表共享写入锁，仓库确认后才更新顺序。 */
   async function setArcEvents(id: string, eventIds: string[]) {
-    const saved = await repo.arcSetEvents(projectId(), id, eventIds)
-    const current = arcs.value.find((item) => item.id === id)
-    if (current) current.eventIds = saved.eventIds
-    markSaved()
+    const current = arcs.value.find(item => item.id === id)
+    const busy = arcEventsBusy.value
+    if (!current || busy.includes(id)) return false
+    busy.push(id)
+    try {
+      const saved = await repo.arcSetEvents(projectId(), id, [...eventIds])
+      if (!arcs.value.includes(current)) return false
+      current.eventIds = saved.eventIds
+      markSaved()
+      return true
+    } catch (error) {
+      if (arcs.value.includes(current)) {
+        useFeedback().pushToast(error instanceof Error ? error.message : "未能更新事件顺序，请重试。", "error")
+      }
+      return false
+    } finally {
+      busy.splice(busy.indexOf(id), 1)
+    }
   }
 
   async function applyArcOrder(ids: string[]) {
@@ -832,12 +973,18 @@ export const useWorkspace = defineStore("workspace", () => {
    * @returns 无返回值。
   */
   async function search(query: string) {
+    const version = ++searchVersion
     if (!project.value || !query.trim()) {
       searchHits.value = []
       searchOpen.value = false
       return
     }
-    searchHits.value = await repo.search(project.value.id, query)
+    const matches = await repo.search(project.value.id, query)
+    if (version !== searchVersion) return
+    searchHits.value = matches.filter(hit => {
+      const view = viewForKind(hit.kind)
+      return view && enabled(view)
+    }).concat(studio.searchStudio(query))
     searchOpen.value = true
   }
 
@@ -982,7 +1129,12 @@ export const useWorkspace = defineStore("workspace", () => {
     leaveDraft,
     recovery,
     project,
+    ...studio.api,
+    openStudio,
     characters,
+    characterDraft,
+    creatingCharacter,
+    discardCharacterDraft,
     relations,
     events,
     arcs,
@@ -993,6 +1145,7 @@ export const useWorkspace = defineStore("workspace", () => {
     plugins,
     snapshots,
     selection,
+    createdTarget,
     inspectorRequest,
     draft,
     confirm,
@@ -1004,6 +1157,8 @@ export const useWorkspace = defineStore("workspace", () => {
     notice,
     characterFilter,
     statusFilter,
+    roleFilter,
+    clearCharacterFilters,
     hiddenTypes,
     searchHits,
     searchOpen,
@@ -1048,6 +1203,7 @@ export const useWorkspace = defineStore("workspace", () => {
     moveScene,
     moveChapter,
     setArcEvents,
+    arcEventsBusy,
     applyArcOrder,
     search,
     ensureVocabLabel,

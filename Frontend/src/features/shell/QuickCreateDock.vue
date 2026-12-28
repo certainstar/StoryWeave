@@ -115,12 +115,14 @@ watch(() => route.fullPath, () => { open.value = false })
 
 <template>
   <div
+    v-if="actions.length"
     class="create-dock"
     :class="{ 'is-dragging': drag.pointerId >= 0 && drag.moved }"
     :style="dockStyle"
   >
     <button
       ref="fab"
+      data-tour="create"
       class="create-fab"
       type="button"
       :aria-expanded="open"

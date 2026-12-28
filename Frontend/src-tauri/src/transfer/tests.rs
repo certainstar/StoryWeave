@@ -53,6 +53,13 @@ impl Fixture {
         export(&db::connect(Path::new(&self.source.path)).unwrap()).unwrap()
     }
 
+    fn v1(&self) -> Vec<u8> {
+        let mut doc: Value = serde_json::from_slice(&self.export()).unwrap();
+        doc["version"] = json!(1);
+        doc.as_object_mut().unwrap().remove("studio");
+        serde_json::to_vec(&doc).unwrap()
+    }
+
     fn unchanged(&self, before: &[u8]) {
         assert_eq!(fs::read(&self.source.path).unwrap(), before);
         let projects = db::list_projects(&self.app).unwrap();
@@ -82,7 +89,7 @@ fn round_trip_keeps_content_links_order_vocab_and_layout_without_local_state() {
         preview(&bytes).unwrap(),
         json!({
             "name":"长夜", "characters":2, "chapters":1, "events":2, "relations":1,
-            "arcs":1, "notes":1, "scenes":1
+            "arcs":1, "notes":1, "scenes":1, "worlds":0, "threads":0, "maps":0, "assets":0
         })
     );
     fixture.unchanged(&before);
@@ -165,7 +172,7 @@ fn old_dates_absent_or_null_and_stale_layout_cache_are_supported() {
 fn rejects_truncated_oversize_unknown_and_duplicate_fields() {
     let fixture = Fixture::new();
     let before = fs::read(&fixture.source.path).unwrap();
-    let bytes = fixture.export();
+    let bytes = fixture.v1();
     let duplicate = String::from_utf8(bytes.clone()).unwrap().replacen(
         "\"version\":1",
         "\"version\":2,\"version\":1",
@@ -192,7 +199,7 @@ fn rejects_truncated_oversize_unknown_and_duplicate_fields() {
 fn preview_and_import_enforce_the_same_schema_and_all_foreign_keys() {
     let fixture = Fixture::new();
     let before = fs::read(&fixture.source.path).unwrap();
-    let doc: Value = serde_json::from_slice(&fixture.export()).unwrap();
+    let doc: Value = serde_json::from_slice(&fixture.v1()).unwrap();
     let reject = |bad: &Value| {
         let bytes = serde_json::to_vec(bad).unwrap();
         assert!(preview(&bytes).is_err(), "{bad}");
@@ -261,6 +268,124 @@ fn preview_and_import_enforce_the_same_schema_and_all_foreign_keys() {
         .remove("story_time");
     reject(&bad);
     fixture.unchanged(&before);
+}
+
+#[test]
+fn v1_import_preserves_every_table_and_defaults_to_no_workspace_override() {
+    let fixture = Fixture::new();
+    let bytes = fixture.v1();
+    assert_eq!(
+        preview(&bytes).unwrap(),
+        json!({
+            "name":"长夜", "characters":2, "chapters":1, "events":2, "relations":1,
+            "arcs":1, "notes":1, "scenes":1
+        })
+    );
+    let app = Connection::open_in_memory().unwrap();
+    db::migrate_app(&app).unwrap();
+    let copy = import(&app, &fixture.dir, &bytes).unwrap();
+    let conn = db::connect(Path::new(&copy.path)).unwrap();
+    assert!(db::studio::list(&conn).unwrap().is_empty());
+    assert_eq!(export(&conn).unwrap(), fixture.export());
+    conn.execute_batch("DROP TABLE studio").unwrap();
+    assert!(export(&conn).is_err());
+    conn.execute_batch("DELETE FROM schema_migrations WHERE version=5")
+        .unwrap();
+    assert_eq!(export(&conn).unwrap(), fixture.export());
+    assert!(!conn.table_exists(None, "studio").unwrap());
+}
+
+#[test]
+fn v2_round_trip_includes_hidden_studio_soft_links_and_assets() {
+    let fixture = Fixture::new();
+    let conn = db::connect(Path::new(&fixture.source.path)).unwrap();
+    db::studio::tests::populate(&conn).unwrap();
+    let bytes = fixture.export();
+    let doc = format::parse(&bytes).unwrap();
+    assert_eq!(doc["version"], 2);
+    assert_eq!(doc["studio"].as_array().unwrap().len(), 5);
+    let summary = preview(&bytes).unwrap();
+    for key in ["worlds", "maps", "threads", "assets"] {
+        assert_eq!(summary[key], 1);
+    }
+    assert!(!summary.to_string().contains("data:image"));
+    let app = Connection::open_in_memory().unwrap();
+    db::migrate_app(&app).unwrap();
+    let imported = import(&app, &fixture.dir, &bytes).unwrap();
+    let copy = db::connect(Path::new(&imported.path)).unwrap();
+    assert_eq!(export(&copy).unwrap(), bytes);
+    db::studio::delete(&copy, "map", "m").unwrap();
+    assert_eq!(fixture.export(), bytes);
+}
+
+#[test]
+fn malformed_v2_cannot_be_previewed_imported_or_silently_exported() {
+    let fixture = Fixture::new();
+    let conn = db::connect(Path::new(&fixture.source.path)).unwrap();
+    db::studio::tests::populate(&conn).unwrap();
+    let before = fs::read(&fixture.source.path).unwrap();
+    let doc = format::parse(&fixture.export()).unwrap();
+    let reject = |bad: &Value| {
+        let bytes = serde_json::to_vec(bad).unwrap();
+        assert!(preview(&bytes).is_err());
+        assert!(import(&fixture.app, &fixture.dir, &bytes).is_err());
+    };
+    for (ptr, value) in [
+        ("/version", json!(1)),
+        ("/version", json!(3)),
+        ("/studio", json!({})),
+        ("/studio/0/id", json!("wrong")),
+        ("/studio/0/data", json!(r#"{"views":[],"views":[]}"#)),
+        ("/studio/1/data", json!({"title":"not a string"})),
+        ("/studio/1/kind", json!("unknown")),
+        ("/studio/1/data", json!(r#"{"title":"缺少正文"}"#)),
+        (
+            "/studio/2/data",
+            json!(doc["studio"][2]["data"]
+                .as_str()
+                .unwrap()
+                .replace("plant", "bogus")),
+        ),
+        ("/studio/3/data", json!(r#"{"title":"缺少图层"}"#)),
+        ("/studio/4/id", json!("missing_map")),
+        ("/studio/4/data", json!(r#""data:image/png;base64,YQ==""#)),
+        (
+            "/studio/4/data",
+            json!(db::studio::tests::asset(image::ImageFormat::Png, 4097)),
+        ),
+    ] {
+        let mut bad = doc.clone();
+        *bad.pointer_mut(ptr).unwrap() = value;
+        reject(&bad);
+    }
+    let mut bad = doc.clone();
+    bad["studio"][0]["path"] = json!("/tmp/local");
+    reject(&bad);
+    let mut bad = doc.clone();
+    bad["studio"]
+        .as_array_mut()
+        .unwrap()
+        .push(doc["studio"][4].clone());
+    reject(&bad);
+    let mut bad = doc;
+    bad.as_object_mut().unwrap().remove("studio");
+    reject(&bad);
+    fixture.unchanged(&before);
+    conn.execute("UPDATE studio SET data='{}' WHERE kind='asset'", [])
+        .unwrap();
+    assert!(export(&conn).is_err());
+}
+
+#[test]
+fn oversize_studio_export_fails_before_decoding_or_omitting_images() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrate(&conn).unwrap();
+    conn.execute_batch(
+        "WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<64)
+         INSERT INTO studio SELECT 'asset', n, json_quote(hex(zeroblob(524288))) FROM rows;",
+    )
+    .unwrap();
+    assert_eq!(export(&conn).unwrap_err(), format::TOO_LARGE);
 }
 
 #[test]

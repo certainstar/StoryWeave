@@ -4,8 +4,8 @@ mod format;
 #[cfg(test)]
 mod tests;
 
-use crate::{db, models::ProjectSummary};
-use format::{field, StrictJson, Table, META, TABLES};
+use crate::{db, models::ProjectSummary, strict_json::StrictJson};
+use format::{field, Table, META, STUDIO, TABLES};
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params, params_from_iter, Connection, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
@@ -24,6 +24,32 @@ fn storage_error<T>(_: T) -> String {
 pub fn export(conn: &Connection) -> Result<Vec<u8>, String> {
     let tx = conn.unchecked_transaction().map_err(storage_error)?;
     let mut doc = format::envelope();
+    // 在读取大批底图前检查下界。最后仍须对含转义和正文的实际编码字节数设限。
+    let has_studio = tx.table_exists(None, STUDIO.sql).map_err(storage_error)?;
+    if has_studio {
+        let size: u64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(octet_length(data)), 0) FROM studio",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage_error)?;
+        if size > MAX_BYTES {
+            return Err(format::TOO_LARGE.into());
+        }
+    } else {
+        // 仅未迁移的旧库允许缺表。不能把工作台损坏的 v5 库当成空项目导出。
+        let version: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage_error)?;
+        if version >= 5 {
+            return Err("项目缺少工作台资料，请先检查快照。".into());
+        }
+    }
     let mut projects = read_table(&tx, &META)?;
     if projects.len() != 1 {
         return Err("项目基本信息缺失或重复。".into());
@@ -32,6 +58,11 @@ pub fn export(conn: &Connection) -> Result<Vec<u8>, String> {
     for table in TABLES {
         doc[table.key] = Value::Array(read_table(&tx, table)?);
     }
+    doc[STUDIO.key] = Value::Array(if has_studio {
+        read_table(&tx, &STUDIO)?
+    } else {
+        vec![]
+    });
     tx.commit().map_err(storage_error)?;
 
     // 删除人物不会清掉布局缓存。只在导出副本中过滤失效坐标，导入则严格拒绝。
@@ -101,6 +132,16 @@ pub fn preview(bytes: &[u8]) -> Result<Value, String> {
         "scenes",
     ] {
         result[key] = Value::from(doc[key].as_array().unwrap().len());
+    }
+    if let Some(rows) = doc[STUDIO.key].as_array() {
+        for (key, kind) in [
+            ("worlds", "world"),
+            ("threads", "thread"),
+            ("maps", "map"),
+            ("assets", "asset"),
+        ] {
+            result[key] = Value::from(rows.iter().filter(|row| row["kind"] == kind).count());
+        }
     }
     Ok(result)
 }
@@ -207,7 +248,8 @@ fn write_project(path: &Path, summary: &ProjectSummary, doc: &Value) -> Result<(
         ],
     )
     .map_err(storage_error)?;
-    for table in TABLES {
+    let studio = doc.get(STUDIO.key).map(|_| &STUDIO);
+    for table in TABLES.iter().chain(studio) {
         let cols: Vec<_> = table.columns().collect();
         let sql = format!(
             "INSERT INTO {} ({}) VALUES ({})",

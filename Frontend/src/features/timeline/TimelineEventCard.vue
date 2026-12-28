@@ -35,9 +35,8 @@ function openDetail() {
 
 <template>
   <li
-    class="timeline-node timeline-node-anim"
+    class="timeline-node"
     :data-id="event.id"
-    :style="{ '--i': index }"
     :class="{ 'is-dragging': dragging, 'is-selected': selected, 'is-drop-target': dropTarget }"
   >
     <div class="timeline-side">

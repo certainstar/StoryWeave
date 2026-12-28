@@ -1,16 +1,16 @@
 # API
 
-> 桌面预览 0.1.0 · 2026-12-24
+> 桌面预览 0.1.0 · 2026-12-28
 >
 > [Rust 命令](../Frontend/src-tauri/src/commands/mod.rs) · [前端适配](../Frontend/src/repositories/invoke.ts) · [数据模型](DataModel.md) · [错误码](Errors.md)
 
 这些命令不是 HTTP 接口。工作台通过 `StoryRepository` 访问作品，桌面实现调用 Tauri 命令；原生窗口和项目包操作另有专用入口。浏览器开发版使用独立的模拟仓库。
 
-命令名使用下面的蛇形名称。参数和返回值使用驼峰 JSON。
+命令名使用下面的蛇形名称。参数和返回值使用驼峰 JSON，书稿导出使用二进制请求。
 
 ## 返回
 
-业务命令和项目包命令返回以下信封。下面各表的「成功时」指 `data`。前端 `call()` 将失败转成 `ApiError`。窗口命令直接使用 `invoke()`，不经过此信封。
+业务命令和项目包命令返回以下信封。下面各表的「成功时」指 `data`。前端 `call()` 将失败转成 `ApiError`。窗口命令和 `manuscript_export` 直接使用 `invoke()`，不经过此信封。
 
 ```ts
 type CommandResult<T> =
@@ -18,7 +18,7 @@ type CommandResult<T> =
   | { ok: false; error: ApiError };
 ```
 
-列表用数组。没有记录时返回空数组，不返回 `NOT_FOUND`。按 id 读取或修改一个已经不存在的对象，才返回 `NOT_FOUND`。
+列表用数组。没有记录时返回空数组，不返回 `NOT_FOUND`。按 ID 读取或修改不存在的对象通常返回 `NOT_FOUND`；`studio_get` 未找到时返回 `null`。
 
 连续编辑按对象合并，停顿约 800 ms 后提交。同一对象的在途写入串行处理，旧响应不能结算较新的改动。顶栏区分 `idle`、`queued`、`writing`、`saved` 与 `error`，实际写入持续 400 ms 才显示慢写进度。以上为前端状态，不是命令返回字段。
 
@@ -144,9 +144,9 @@ interface ProjectSummary {
 }
 ```
 
-项目摘要的 `path` 指向项目库，快照返回值的 `path` 指向快照文件。这些本机路径不属于 JSON 项目包。
+项目摘要的 `path` 指向项目库，快照的 `path` 指向本项目共享的 `snapshots.swpack` 或旧版独立 `.sqlite` 文件。多份快照可以共用路径，以 `projectId` 和 `snapshotAt` 定位版本。这些本机路径不属于 JSON 项目包。
 
-创建所需字段由各命令定义。桌面端由 Rust 生成 ID 和时间。项目读写还需通过调用窗口归属检查；窗口身份来自 Tauri，不是前端参数。
+创建所需字段由各命令定义。桌面端由 Rust 生成常规实体 ID 和时间，工作台资料 ID 由调用方提供。项目读写还需通过调用窗口归属检查；窗口身份来自 Tauri，不是前端参数。
 
 ## 应用
 
@@ -172,13 +172,13 @@ interface ProjectSummary {
 | 命令 | 参数 | 成功时 |
 | --- | --- | --- |
 | `project_list` | 无 | `ProjectSummary[]`，最近打开的在前 |
-| `project_create` | `{ name, description? }` | `ProjectSummary` |
+| `project_create` | `{ name, description?, views?: ViewId[] }` | `ProjectSummary` |
 | `project_open` | `{ id }` | `ProjectSummary` |
 | `project_update` | `{ id, name?, description? }` | `ProjectSummary` |
 | `project_close` | `{ id }` | `{ closed: true }` |
 | `project_delete` | `{ id }` | `{ deletedId }`，删除登记、项目库及快照目录 |
 
-`project_create` 的名称为空白时返回 `VALIDATION_ERROR` / `EMPTY_NAME`。
+`project_create` 的名称为空白时返回 `VALIDATION_ERROR` / `EMPTY_NAME`。`views` 省略时沿用原八个视图，传 `[]` 时只显示概览。`ViewId` 取自 [VIEWS](../Frontend/src/domain/types.ts)：`overview`、`characters`、`graph`、`arcs`、`timeline`、`chapters`、`notes`、`reader`、`world`、`maps`、`foreshadowing`。不接受未知或重复值。概览固定，设置不在列表中。建项后通过 `studio_put` 修改板块，不传给 `project_update`。
 
 桌面版 `project_open` 从调用窗口获取归属。项目已在其他窗口打开时聚焦原窗口并返回 `VALIDATION_ERROR / ALREADY_OPEN`，调用方不切换路由。`project_close` 仅释放自己的项目，`project_delete` 拒绝删除其他窗口持有的项目。普通项目命令按窗口和项目 ID 一起校验。
 
@@ -256,6 +256,19 @@ interface ProjectSummary {
 
 `chapter_update` 的 `content` 保存纯文本，不转换或清除旧稿中的 Markdown 标记。`characterIds` 与 `eventIds` 整体替换该章节的关联。各 `*_reorder` 要求提交对应范围内全部 ID，不能重复或遗漏。人名标注、年龄计算和改稿检查在前端完成，不产生独立数据库命令。
 
+## 板块配置、世界设定、伏笔与地图
+
+`StudioRow` 为 `{ kind, id, data }`。`kind` 取 `settings`、`world`、`thread`、`map` 或 `asset`。`id` 为 1–128 个 ASCII 字母、数字、下划线或连字符；`settings` 只允许 `workspace`。`data` 是 **JSON 字符串**，不是直接传入的对象。各类字段见[数据模型](DataModel.md#工作台资料)。
+
+| 命令 | 参数 | 成功时 |
+| --- | --- | --- |
+| `studio_list` | `{ projectId }` | `StudioRow[]`，含隐藏板块资料，不含 `asset` |
+| `studio_get` | `{ projectId, kind, id }` | `string` 或 `null`，只返回 `data` |
+| `studio_put` | `{ projectId, kind, id, data }` | `null`，按 `(kind, id)` 新增或整行替换 |
+| `studio_delete` | `{ projectId, kind, id }` | `null`，删除地图时一并删除同 ID 底图 |
+
+例如调整板块时，传 `kind: "settings"`、`id: "workspace"`、`data: JSON.stringify({ views: ["overview", "chapters"] })`。底图应先保存地图，再以相同 ID 写 `asset`，`data` 为 `JSON.stringify(dataUrl)`；无对应地图返回 `NOT_FOUND`。PNG、JPEG、WebP 图片经 Base64 解码后不超过 2 MiB，单边不超过 4,096 像素。桌面端校验实际格式和解码结果。
+
 ## 搜索与快照
 
 | 命令 | 参数 | 成功时 |
@@ -275,14 +288,25 @@ interface SearchHit {
 
 搜索范围：人物姓名与别名，事件标题、说明和故事内时间，故事线标题和摘要，章节标题、摘要和正文，笔记标题、正文和标签。空白查询返回空数组。场景与关系不独立返回。
 
-`snapshotAt` 是快照标识，可能含同秒序号或迁移后缀。恢复时原样传回，不要用本地化显示时间重建。`backup_restore` 校验快照、迁移暂存库并核对所属项目，使用临时安全副本保护替换过程。成功后不会把该临时副本加入快照列表。快照校验失败返回 `BACKUP_ERROR`，不属于 JSON 导入错误。
+以上为 `search_query` 的返回范围。顶栏还会在前端过滤隐藏板块，合并设定标题、分类和正文（`world`）、地图标题和要素标签（`map`）、伏笔标题、说明和步骤备注（`thread`）的匹配结果。
+
+`snapshotAt` 是快照标识，可能含同秒序号或迁移后缀。恢复时原样传回，不要用本地化显示时间重建。快照包含整个项目库，不受 JSON 包大小限制。`backup_restore` 迁移暂存库，核对项目归属并逐行校验工作台资料和底图，使用临时安全副本保护替换过程。成功后不会把该临时副本加入快照列表。快照校验失败返回 `BACKUP_ERROR`，不属于 JSON 导入错误。
+
+## 书稿导出
+
+[前端](../Frontend/src/features/export/manuscript.ts)先等待 `flushPending()`，核对项目和所选章节，按 `sortOrder` 排序并保留原章号。仅编码书名、章节标题和正文。浏览器直接下载，桌面调用 [manuscript_export](../Frontend/src-tauri/src/manuscript.rs)：
+
+- 请求体是非空 `ArrayBuffer`，请求头 `x-project-id` 为项目 ID，`x-manuscript-format` 为 `txt`、`md` 或 `docx`。不传保存路径或章节 ID 数组。
+- 原生对话框选址，写入前再次核对窗口归属，只创建与格式匹配的新文件。成功返回 `true`，取消返回 `false`，失败以 `ApiError` 拒绝请求。
 
 ## 桌面 JSON 项目包
 
-文件位置由 Rust 原生对话框选择。格式为 `format: "storyweave"`、`version: 1`，上限 64 MiB，包含项目、正文、关联表、布局和词表，不含应用偏好、快照及本机路径。原型导出文件不是此格式。
+文件位置由 Rust 原生对话框选择。导出 `format: "storyweave"`、`version: 2`，仍接受 v1 导入。v2 在项目、正文、关联表、布局和词表之外，必须有 `studio: StudioRow[]`（可为空），包含板块配置、隐藏资料和内嵌底图。v1 无 `studio`。两版都不含应用偏好、快照及本机路径。原型导出文件不是此格式。
+
+导入和导出均以编码后的整包 **64 MiB** 为上限，含 Base64 和 JSON 转义开销。超限则失败，不截断、不剔除底图。v2 校验 `(kind, id)` 唯一、每条资料的内容以及底图所属地图。
 
 - `project_export({ projectId })`：前端先等待保存，再写入新的 `.json` 文件；取消返回 `false`，不覆盖已有文件。
-- `project_import_preview()`：校验并返回名称、人物/关系/事件/故事线/章节/场景/笔记数量和一次性 `token`；取消返回 `null`。预览不修改项目库。
+- `project_import_preview()`：校验并返回名称、人物/关系/事件/故事线/章节/场景/笔记数量和一次性 `token`；v2 另返回 `worlds`、`threads`、`maps`、`assets` 数量。取消返回 `null`。预览不修改项目库。
 - `project_import_confirm({ token })`：同一窗口在 10 分钟内确认。重新校验预览时缓存的内容，创建独立项目库并返回 `ProjectSummary`。同名加后缀，原项目不变。
 - `project_import_cancel({ token })`：销毁预览。导入失败返回 `IMPORT_ERROR`，导出失败返回 `EXPORT_ERROR`。
 

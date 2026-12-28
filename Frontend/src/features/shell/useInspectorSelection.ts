@@ -13,7 +13,11 @@ export function useInspectorSelection(target: () => Selection) {
     return selection?.kind === kind ? items.find((item) => item.id === selection.id) : undefined
   }
 
-  const character = computed(() => resolve("character", store.characters))
+  const character = computed(() => {
+    const selection = target()
+    if (selection?.kind === "character" && !selection.id) return store.characterDraft
+    return resolve("character", store.characters)
+  })
   const relation = computed(() => resolve("relation", store.relations))
   const event = computed(() => resolve("event", store.events))
   const arc = computed(() => resolve("arc", store.arcs))

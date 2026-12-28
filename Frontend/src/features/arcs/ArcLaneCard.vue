@@ -10,7 +10,7 @@ const props = defineProps<{
   arc: StoryArc
   events: StoryEvent[]
   selected: boolean
-  laneIndex?: number
+  busy: boolean
   laneDragging?: boolean
   laneDropTarget?: boolean
 }>()
@@ -36,7 +36,6 @@ const chipReorder = useArcChipReorder(
 <template>
   <article
     class="card arc-lane surface-no-select"
-    :style="laneIndex !== undefined ? { '--lane-i': laneIndex } : undefined"
     :class="{
       'is-selected': selected,
       'is-dragging': laneDragging,
@@ -68,7 +67,7 @@ const chipReorder = useArcChipReorder(
     </header>
     <p class="lede">{{ arc.summary || "还没有简介。" }}</p>
     <p v-if="!arc.eventIds.length" class="empty">还没有挂载事件。在详情面板可把事件加入此线。</p>
-    <div v-else class="arc-scroll" role="list" :data-arc-scroll="arc.id">
+    <TransitionGroup v-else tag="div" name="arc-chip" class="arc-scroll" role="list" :aria-busy="busy" :data-arc-scroll="arc.id">
       <div
         v-for="(id, index) in arc.eventIds"
         :key="id"
@@ -80,11 +79,11 @@ const chipReorder = useArcChipReorder(
           'is-dragging': chipReorder.isChipDragging(id),
           'is-drop-target': chipReorder.isChipOver(id),
         }"
-        @pointerdown.stop="chipReorder.beginChipDrag(id, $event)"
+        @pointerdown.stop="!busy && chipReorder.beginChipDrag(id, $event)"
       >
         <span class="arc-step">第 {{ index + 1 }} 节</span>
         <strong>{{ eventTitle(id, events) }}</strong>
       </div>
-    </div>
+    </TransitionGroup>
   </article>
 </template>

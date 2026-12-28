@@ -163,24 +163,6 @@
   outline: none;
 }
 
-.timeline-node-anim {
-  animation: timeline-in 0.35s ease backwards;
-  animation-delay: calc(var(--i, 0) * 0.04s);
-}
-
-@keyframes timeline-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .timeline-node-anim {
-    animation: none;
-  }
-}
-
 .timeline-card header {
   display: flex;
   flex-wrap: wrap;

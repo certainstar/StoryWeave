@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue"
+import { computed, ref, useId, useTemplateRef } from "vue"
 import { Check } from "lucide-vue-next"
 import AppIcon from "./AppIcon.vue"
+import { useChoiceMenu } from "./useChoiceMenu"
 
 type Option = { value: string; label: string; detail?: string; disabled?: boolean }
 
@@ -29,16 +30,7 @@ const items = computed(() => props.options.map((item): Option =>
   typeof item === "string" ? { value: item, label: item } : item))
 const selected = computed(() => items.value.find(item => item.value === props.modelValue))
 
-function revealActive() {
-  void nextTick(() => {
-    const list = menu.value
-    const item = list?.children[activeIndex.value] as HTMLElement | undefined
-    if (!list || !item) return
-    if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop
-    else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight)
-      list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight
-  })
-}
+const { revealActive } = useChoiceMenu(root, menu, open, activeIndex)
 
 function toggle() {
   if (props.disabled) return
@@ -56,46 +48,8 @@ function pick(item?: Option) {
   open.value = false
 }
 
-watch(open, (shown, _, cleanup) => {
-  const list = menu.value
-  const anchor = root.value
-  if (!shown || !list || !anchor) return
-  function dismiss(event: Event) {
-    const target = event.target as Node
-    if (!anchor?.contains(target) && !list?.contains(target)) open.value = false
-  }
-  document.addEventListener("pointerdown", dismiss, true)
-  document.addEventListener("focusin", dismiss)
-  cleanup(() => {
-    document.removeEventListener("pointerdown", dismiss, true)
-    document.removeEventListener("focusin", dismiss)
-  })
-  if (!props.compact) return
-
-  // 紧凑菜单浮在可滚动面板外，优先向下展开，靠近窗口底部时向上展开。
-  const rect = anchor.getBoundingClientRect()
-  const width = Math.min(Math.max(rect.width, 156), window.innerWidth - 16)
-  const below = window.innerHeight - rect.bottom - 14
-  const above = rect.top - 14
-  list.style.width = `${width}px`
-  list.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`
-  const flip = list.offsetHeight > below && above > below
-  list.style.maxHeight = `${Math.min(280, flip ? above : below)}px`
-  if (flip) list.style.bottom = `${window.innerHeight - rect.top + 6}px`
-  else list.style.top = `${rect.bottom + 6}px`
-  const close = (event: Event) => {
-    if (event.target !== list) open.value = false
-  }
-  window.addEventListener("resize", close)
-  window.addEventListener("scroll", close, true)
-  cleanup(() => {
-    window.removeEventListener("resize", close)
-    window.removeEventListener("scroll", close, true)
-  })
-}, { flush: "post" })
-
 function onKey(event: KeyboardEvent) {
-  if (props.disabled || event.isComposing) return
+  if (props.disabled || event.isComposing || event.keyCode === 229) return
   if (!open.value) {
     if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
       event.preventDefault()
@@ -148,12 +102,12 @@ function onKey(event: KeyboardEvent) {
       @keydown="onKey"
     >
       <slot name="icon" />
-      <span class="sw-select-value" :class="{ 'is-placeholder': !selected }">{{ selected?.label ?? placeholder }}</span>
+      <span class="sw-select-value" :title="selected?.label" :class="{ 'is-placeholder': !selected }">{{ selected?.label ?? placeholder }}</span>
       <small v-if="selected?.detail">{{ selected.detail }}</small>
       <AppIcon name="chevron-down" :size="16" class="sw-select-chevron" />
     </button>
-    <Teleport to="body" :disabled="!compact">
-      <ul v-if="open" :id="listId" ref="menu" class="sw-select-menu" :class="{ 'is-compact': compact }"
+    <Teleport to="body">
+      <ul v-if="open" :id="listId" ref="menu" class="sw-select-menu is-compact"
         role="listbox" :aria-label="ariaLabel" @mousedown.prevent>
         <li v-for="(item, index) in items" :id="`${listId}-opt-${index}`" :key="item.value"
           role="option" class="sw-select-option"

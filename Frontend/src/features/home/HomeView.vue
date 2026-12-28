@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef } from "vue"
 import { invoke, isTauri } from "@tauri-apps/api/core"
+import type { ViewId } from "../../domain/types"
 import { ApiError } from "../../repositories"
 import { useWorkspace } from "../../stores/workspace"
 import WorkspaceMenu from "../shell/WorkspaceMenu.vue"
@@ -30,8 +31,8 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 
-function create() {
-  return run(() => store.createProject(name.value, description.value))
+function create(views: ViewId[]) {
+  return run(() => store.createProject(name.value, description.value, views))
 }
 
 function sample() {

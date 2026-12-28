@@ -55,7 +55,11 @@ export function createInvokeRepository(): StoryRepository {
     vocabListForProject: (projectId) => call<Vocab>("vocab_list_for_project", { projectId }),
     vocabEnsure: (projectId, category, label) => call<Vocab>("vocab_ensure", { projectId, category, label }),
     projectList: () => call<ProjectSummary[]>("project_list"),
-    projectCreate: (name, description) => call("project_create", { name, description }),
+    projectCreate: (name, description, views) => call("project_create", { name, description, views }),
+    studioList: projectId => call("studio_list", { projectId }),
+    studioGet: (projectId, kind, id) => call("studio_get", { projectId, kind, id }),
+    studioPut: (projectId, row) => call("studio_put", { projectId, ...row }),
+    studioDelete: (projectId, kind, id) => call("studio_delete", { projectId, kind, id }),
     projectOpen: (id) => call("project_open", { id }),
     projectUpdate: (id, name, description) => call("project_update", { id, name, description }),
     async projectClose(id) {
@@ -65,7 +69,8 @@ export function createInvokeRepository(): StoryRepository {
       await call("project_delete", { id })
     },
     characterList: (projectId) => call("character_list", { projectId }),
-    characterCreate: (projectId, name, birthDate) => call("character_create", { projectId, name, birthDate }),
+    characterCreate: (projectId, name, birthDate, profile) =>
+      call("character_create", { ...profile, projectId, name, birthDate }),
     characterUpdate: (projectId, character) =>
       call("character_update", {
         projectId,

@@ -6,6 +6,7 @@ use rusqlite::{params, Connection};
 use std::path::Path;
 
 const SCHEMA: &str = include_str!("schema.sql");
+const VERSION: i64 = 5;
 
 /// 打开数据库并开启外键。
 pub fn connect(path: &Path) -> Result<Connection, ApiError> {
@@ -35,8 +36,15 @@ pub fn migrate(conn: &Connection) -> Result<(), ApiError> {
     } else {
         0
     };
-    if existing && version < 4 {
-        super::backup::backup_before_v4(conn)?;
+    // v5 已登记却缺失资料表属于损坏，不能在打开或恢复时补成空表并覆盖现有资料。
+    if version > VERSION
+        || (version >= 5 && !conn.table_exists(None, "studio").map_err(migration)?)
+    {
+        return Err(ApiError::migration());
+    }
+    if existing && version < VERSION {
+        // 跨多个版本升级也只备份一次，保留原始版本而非中间态。
+        super::backup::backup_before_upgrade(conn, VERSION)?;
     }
     // v3 重建父表时，DROP TABLE 不应级联删除场景、关系和引用。
     if version < 3 {
@@ -210,6 +218,14 @@ fn migrate_transaction(conn: &Connection, version: i64) -> Result<(), ApiError> 
         }
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?1)",
+            [now()],
+        )
+        .map_err(migration)?;
+    }
+    if version < 5 {
+        // studio 由事务开头的 SCHEMA 在新库和旧库中统一创建。
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?1)",
             [now()],
         )
         .map_err(migration)?;

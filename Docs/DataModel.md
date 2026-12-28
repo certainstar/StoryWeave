@@ -1,6 +1,6 @@
 # 数据模型
 
-> 桌面预览 0.1.0 · 项目库 v4 · 2026-12-24
+> 桌面预览 0.1.0 · 项目库 v5 · 2026-12-28
 >
 > [本机命令](API.md) · [实际建表 SQL](../Frontend/src-tauri/src/db/schema.sql) · [项目包格式](../Frontend/src-tauri/src/transfer/format.rs)
 
@@ -11,19 +11,28 @@
 以下路径相对于桌面应用数据目录。具体项目文件位置见「设置 → 项目数据」。
 
 - `app.sqlite`：项目登记和最近顺序、主题、离开页面策略、系统最近项目偏好、退出与恢复标记。
-- `projects/<项目 ID>.sqlite`：作品元数据、设定、关联、正文、图谱布局和自定义词表。按 ID 区分同名作品。
-- `backups/<项目 ID>/`：本项目的 SQLite 快照。列表按新到旧排列，保留最近 10 份。删除项目时一并删除该目录。
-- WebView 本地存储：编辑器偏好、按项目和章节区分的最近 64 条位置记录，以及按项目区分的翻阅进度和书签。它们不属于项目库。
+- `projects/<项目 ID>.sqlite`：作品元数据、关联、正文、图谱布局、自定义词表、板块配置、世界设定、伏笔、地图及压缩底图。按 ID 区分同名作品。
+- `backups/<项目 ID>/`：新快照共享 `snapshots.swpack`，旧版独立 `.sqlite` 仍可读取。两种格式合计保留最近 10 份，包含隐藏资料和底图，不受 JSON 整包上限约束。删除项目时一并删除该目录。
+- WebView 本地存储：新手引导记录、编辑器偏好、按项目和章节区分的最近 64 条位置记录，以及按项目区分的章节目录与人物名册偏好、翻阅进度和书签。它们不属于项目库。
 
-**项目库 v4 和 JSON 项目包 v1 是不同的版本号。** JSON 是可迁移的逻辑数据，不是数据库副本。导入新建项目 ID，不带入原机路径、应用偏好、快照或阅读状态。详见 [API 的项目包约定](API.md#桌面-json-项目包)。
+**项目库 v5 和 JSON 项目包 v2 独立编号。** v2 是自包含的逻辑导出，含全部 `studio` 行，不依赖原图路径。编码后的整包上限为 64 MiB。仍可导入不含 `studio` 的 v1。导入新建项目 ID，不带入原机路径、应用偏好、快照或阅读状态。书稿只包含书名、章标题和正文，不能用于恢复。详见 [API 的项目包约定](API.md#桌面-json-项目包)。
+
+## 本机增量快照
+
+桌面版从 SQLite 读取包含已提交 WAL 内容的一致视图，按 16 KiB 分块。每块以未压缩内容的 SHA-256 寻址，使用 zlib 压缩。每份快照只记录时间标识和有序块清单的摘要；相同清单和数据块均复用。创建时仍需扫描项目库，超过 64 MiB 时使用临时在线备份限制内存占用。浏览器预览按章节、人物、底图等记录去重。
+
+写入新版本和清理无引用块使用同一事务，提交后才清理过期的旧版独立文件。恢复时直接按清单重建，校验顺序、内容与摘要，再在暂存库中完成迁移和项目校验。多个版本共享数据块，因此本机快照不能替代异机备份。
 
 ## 迁移与日期
 
-桌面项目库 v4 增加 `characters.birth_date`、`chapters.story_date`、`scenes.story_date`。打开已有低版本项目时先生成 `-pre-v4-` 快照，再在事务中迁移；失败时停止打开，不删除旧数据。三个日期默认为空，按公历月日规则校验 `YYYY` 或 `YYYY-MM-DD`（0001–9999），与 `story_time` 自由纪年分开。年龄由编辑器临时计算，不存储到正文或数据库。实际建表与迁移见 [schema.sql](../Frontend/src-tauri/src/db/schema.sql) 和 [bootstrap.rs](../Frontend/src-tauri/src/db/bootstrap.rs)。
+打开已有低版本桌面项目时，先生成一份带 `-pre-v5-` 的升级前快照，再在事务中迁移。跨多个版本也只备份原始版本一次。迁移失败或项目库版本高于当前支持版本时停止打开。见 [schema.sql](../Frontend/src-tauri/src/db/schema.sql) 和 [bootstrap.rs](../Frontend/src-tauri/src/db/bootstrap.rs)。
+
+- v4 增加 `characters.birth_date`、`chapters.story_date`、`scenes.story_date`。三个日期默认为空，按公历月日规则校验 `YYYY` 或 `YYYY-MM-DD`（0001–9999），与 `story_time` 自由纪年分开。年龄由编辑器临时计算，不存储到正文或数据库。
+- v5 增加 `studio` 表。旧库和 v1 项目包没有板块配置时，沿用原八个视图；显式空数组仅保留概览。设置独立于板块列表。
 
 ## 约定
 
-- 主键是 ULID 字符串。
+- 项目、人物、章节等由 Rust 生成 ULID；`studio` 使用 `(kind, id)` 复合主键。
 - 时间用 UTC ISO 8601 文本。
 - 外键默认开启。
 - 故事内时间是作者写的文本，例如「承安三年冬」。未知则存 `NULL`。排序用整数 `sort_order`，不解析这段文本。
@@ -207,6 +216,13 @@ CREATE TABLE graph_layouts (
     nodes_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE studio (
+    kind TEXT NOT NULL CHECK (kind IN ('settings', 'world', 'thread', 'map', 'asset')),
+    id TEXT NOT NULL CHECK (kind <> 'settings' OR id = 'workspace'),
+    data TEXT NOT NULL CHECK (json_valid(data)),
+    PRIMARY KEY (kind, id)
+);
 ```
 
 `project_meta` 只有一行，就是这份文件所代表的项目。人物表不再带 `project_id`，因为一个文件就是一个项目。
@@ -215,4 +231,14 @@ CREATE TABLE graph_layouts (
 
 事件第一次被哪一章叙述，不另存字段。读的时候在章节里找 `sort_order` 最小、且引用了该事件的那一章。没有则视为尚未写入章节。
 
-地点、组织、物品和自定义字段不建表。它们先写在笔记里。
+## 工作台资料
+
+`studio.data` 是 JSON 文本。下列字段指解析后的内容，详见[资料类型](../Frontend/src/domain/studio.ts)、[地图模型](../Frontend/src/features/maps/model.ts)和[桌面校验](../Frontend/src-tauri/src/db/studio/validate.rs)。
+
+- `settings`：固定 ID `workspace`，`views` 为启用板块 ID 数组。隐藏只改配置，不删资料。
+- `world`：`title`、`category`、`body`、`characterIds`、`chapterIds`。地点、组织、物品等可按分类记录，不另建实体表。
+- `thread`：`title`、`notes` 和 `steps`。每步含 `id`、`chapterId`、`stage`（`plant` / `develop` / `resolve`）、`note`。按当前章序展示，同章保留录入顺序。存在指向有效章节的回收记录即为已回收，不另存状态。
+- `map`：`title`、`width`、`height`、`layers`。图层由底到顶，保存名称、显隐、锁定、不透明度及 `features`。要素保存类型、纸面坐标点列、标签和可选 `worldId`、`chapterId`。平移、缩放和撤销历史不写入地图。
+- `asset`：与地图同 ID，值为含 Base64 的图片 Data URL 字符串，按需读取。每张压缩后不超过 2 MiB，单边不超过 4,096 像素；只存 PNG、JPEG 或 WebP，不存本机路径。原图输入限制见[绘制地图](Editor.md#绘制地图)。
+
+设定、伏笔和地图内的关联是软引用。删除目标不会级联删除资料或备注，反向关联按 ID 查询。底图例外：写入前必须有同 ID 地图，删除地图同时删除底图。

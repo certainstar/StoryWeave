@@ -16,6 +16,10 @@ const labels = {
   chapters: "章节",
   scenes: "场景",
   notes: "笔记",
+  worlds: "世界设定",
+  threads: "伏笔",
+  maps: "地图",
+  assets: "底图",
 } as const
 type Preview = { name: string; token: string } & Record<keyof typeof labels, number>
 

@@ -1,5 +1,6 @@
 .inspector-scroll {
   padding: 22px 18px 96px;
+  overflow-wrap: anywhere;
 }
 
 .confirm-in-inspector {
@@ -30,62 +31,11 @@
   display: none;
 }
 
-.inspector .vocab-field--inspector .sw-combobox {
-  width: 100%;
-}
-
-.inspector .vocab-field--inspector .sw-combobox-field {
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  transition: border-color 0.15s ease;
-}
-
-.inspector .vocab-field--inspector .sw-combobox.is-open .sw-combobox-field,
-.inspector .vocab-field--inspector .sw-combobox-field:focus-within {
-  border-bottom-color: color-mix(in srgb, var(--seal) 55%, var(--line));
-  box-shadow: none;
-}
-
-.inspector .vocab-field--inspector .sw-combobox-input {
-  padding: 7px 0;
+.inspector .sw-combobox-input {
+  padding: 8px 12px;
   font-family: var(--sans);
   font-size: 14px;
   letter-spacing: normal;
-}
-
-.inspector .vocab-field--inspector .sw-combobox-toggle {
-  width: 32px;
-  border: 0;
-  border-left: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  background: transparent;
-  margin-right: -4px;
-}
-
-.inspector .vocab-field--inspector .sw-select-menu {
-  border-radius: 10px;
-}
-
-.inspector input[type="text"],
-.inspector textarea,
-.inspector select,
-.stack input[type="text"],
-.stack select {
-  width: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  padding: 7px 0;
-  border-radius: 0;
-  transition: border-color 0.15s ease;
-}
-
-.inspector input:focus-visible,
-.inspector textarea:focus-visible,
-.inspector select:focus-visible {
-  outline: none;
-  border-bottom-color: color-mix(in srgb, var(--seal) 55%, var(--line));
 }
 
 .inspector textarea {

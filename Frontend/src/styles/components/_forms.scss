@@ -188,7 +188,7 @@
   }
 }
 
-.sw-select-root.is-compact, .sw-select-menu.is-compact {
+.sw-select-root, .sw-select-menu.is-compact {
   .sw-select-value {
     flex: 1;
     min-width: 0;
@@ -196,7 +196,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  small {
+    max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
 }
 
 .sw-select-menu.is-compact {
@@ -271,14 +274,67 @@
   color: var(--muted);
 }
 
-.sw-combobox-menu {
-  z-index: 50;
+.sw-combobox-empty {
+  padding: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
-.sw-combobox-empty {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--seal);
+// 用同一个外层承载底色和焦点，内部输入、图标不再单独描边。
+.inspector :is(input[type="text"]:not(.sw-combobox-input), textarea, .sw-combobox-field, .sw-select-trigger),
+.workspace :is(.workbench-search, .character-tools .sw-select-trigger),
+.inspector .workbench-search {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 5%, var(--sheet));
+  padding: 8px 12px;
+  color: var(--ink);
+  font: 14px/1.55 var(--sans);
+  transition: background-color .16s, box-shadow .16s;
+
+  &:hover { background-color: color-mix(in srgb, var(--ink) 8%, var(--sheet)); }
+  &:focus-within, &[aria-expanded="true"] {
+    outline: 2px solid color-mix(in srgb, var(--seal) 76%, var(--ink));
+    outline-offset: 1px;
+    background-color: var(--sheet);
+    box-shadow: none;
+  }
+  &[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--seal); }
+  &:disabled { opacity: .55; cursor: not-allowed; }
+  &.sw-combobox-field { padding: 0; }
+}
+
+.inspector .sw-combobox-toggle {
+  background: transparent;
+  border: none;
+  width: 36px;
+  svg { transition: transform .16s ease; }
+}
+.inspector .sw-combobox.is-open .sw-combobox-toggle svg { transform: rotate(180deg); }
+
+.workbench-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  svg { color: var(--muted); flex: none; }
+  input[type="search"] {
+    appearance: none;
+    -webkit-appearance: none;
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+    outline: none;
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    &::-webkit-search-decoration { -webkit-appearance: none; }
+    &::placeholder { color: var(--muted); }
+  }
 }
 
 .relation-modal-lede {
