@@ -10,11 +10,15 @@ fn version(conn: &Connection) -> i64 {
 }
 
 fn legacy(conn: &Connection, version: i64) {
-    let sql = include_str!("schema.sql")
-        .replace("    birth_date TEXT,\n", "")
-        .replace("    story_date TEXT,\n", "");
-    conn.execute_batch(&sql).unwrap();
-    conn.execute_batch("DROP TABLE studio").unwrap();
+    // 直接构造旧版表结构，避免 Windows 的 CRLF 或 SQL 缩进影响测试。
+    conn.execute_batch(include_str!("schema.sql")).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE characters DROP COLUMN birth_date;
+         ALTER TABLE chapters DROP COLUMN story_date;
+         ALTER TABLE scenes DROP COLUMN story_date;
+         DROP TABLE studio;",
+    )
+    .unwrap();
     conn.execute("INSERT INTO schema_migrations VALUES (?1,'old')", [version])
         .unwrap();
     conn.execute_batch(
@@ -51,6 +55,8 @@ fn upgrade_backs_up_before_any_change_and_is_idempotent() {
     assert_eq!(version(&old), 3);
     assert!(!old.table_exists(None, "studio").unwrap());
     assert!(old.prepare("SELECT birth_date FROM characters").is_err());
+    assert!(old.prepare("SELECT story_date FROM chapters").is_err());
+    assert!(old.prepare("SELECT story_date FROM scenes").is_err());
     let content: String = old
         .query_row("SELECT content FROM chapters", [], |r| r.get(0))
         .unwrap();
