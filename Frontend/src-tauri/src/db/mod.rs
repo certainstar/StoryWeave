@@ -7,6 +7,8 @@ mod backup;
 mod bootstrap;
 mod chapters;
 mod characters;
+#[cfg(test)]
+mod date_tests;
 mod events;
 mod guards;
 mod inputs;
@@ -18,6 +20,7 @@ mod projects;
 mod relations;
 mod scenes;
 mod search;
+pub(crate) mod studio;
 mod support;
 mod vocab_ext;
 
@@ -32,9 +35,13 @@ pub use layout::{get_layout, save_layout};
 pub use notes::{create_note, delete_note, list_notes, reorder_notes, update_note};
 pub use relations::{create_relation, delete_relation, list_relations, update_relation};
 pub use scenes::{create_scene, delete_scene, list_scenes, reorder_scenes, update_scene};
-pub use backup::{backup_dir, backup_to, latest_snapshot, project_dir, prune_snapshots};
+pub use backup::{
+    backup_dir, backup_to, latest_snapshot, list_snapshots, project_dir, save_snapshot, stage_snapshot,
+};
+#[cfg(test)]
+pub use projects::create_project;
 pub use projects::{
-    create_project, delete_project, get_project, list_projects, mark_opened, update_project,
+    create_project_with_views, delete_project, get_project, list_projects, mark_opened, update_project,
 };
 pub use search::search;
 pub use vocab_ext::{ensure_label, list_vocab};

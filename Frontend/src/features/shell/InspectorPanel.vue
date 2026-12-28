@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { Selection } from "../../stores/workspace"
 import InspectorArc from "./inspector/InspectorArc.vue"
 import InspectorChapter from "./inspector/InspectorChapter.vue"
 import InspectorCharacter from "./inspector/InspectorCharacter.vue"
@@ -11,7 +12,8 @@ import InspectorSettings from "./inspector/InspectorSettings.vue"
 import { INSPECTOR_HINTS } from "./inspector/inspectorHints"
 import { useInspectorSelection } from "./useInspectorSelection"
 
-const { store, view, character, relation, event, arc, chapter, note, chapterScenes } = useInspectorSelection()
+const props = defineProps<{ target: Selection }>()
+const { store, view, character, relation, event, arc, chapter, note, chapterScenes } = useInspectorSelection(() => props.target)
 </script>
 
 <template>

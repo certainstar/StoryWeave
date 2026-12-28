@@ -1,6 +1,6 @@
 import type { SearchHit } from "../../domain/types"
 
-const KIND_ORDER = ["character", "event", "arc", "chapter", "note"] as const
+const KIND_ORDER = ["character", "relation", "event", "arc", "chapter", "note", "world", "map", "thread"] as const
 
 export const SEARCH_KIND_LABEL: Record<string, string> = {
   character: "人物",
@@ -8,6 +8,10 @@ export const SEARCH_KIND_LABEL: Record<string, string> = {
   arc: "故事线",
   chapter: "章节",
   note: "笔记",
+  relation: "关系",
+  world: "世界设定",
+  map: "地图设计",
+  thread: "伏笔追踪",
 }
 
 export interface SearchGroup {

@@ -16,7 +16,7 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<ProjectSummary>, ApiError>
     let mut stmt = conn
         .prepare(
             "SELECT id, name, description, path, updated_at, last_opened_at
-             FROM projects ORDER BY last_opened_at DESC",
+             FROM projects ORDER BY julianday(last_opened_at) DESC, rowid DESC",
         )
         .map_err(storage)?;
     let rows = stmt.query_map([], map_project).map_err(storage)?;
@@ -35,41 +35,63 @@ pub fn get_project(conn: &Connection, id: &str) -> Result<ProjectSummary, ApiErr
     .ok_or_else(ApiError::not_found)
 }
 
-/// 新建项目文件，并记入最近列表。
+#[cfg(test)]
 pub fn create_project(
     app: &Connection,
     dir: &Path,
     name: &str,
     description: &str,
 ) -> Result<ProjectSummary, ApiError> {
+    create_project_with_views(app, dir, name, description, None)
+}
+
+/// 先在项目库同时写入元信息、默认布局和可选板块，再登记到最近列表。
+pub fn create_project_with_views(
+    app: &Connection,
+    dir: &Path,
+    name: &str,
+    description: &str,
+    views: Option<&[String]>,
+) -> Result<ProjectSummary, ApiError> {
     let name = require_name(name)?;
     let id = new_id();
     let stamp = now();
     fs::create_dir_all(dir).map_err(storage)?;
     let path = dir.join(format!("{id}.sqlite"));
-    let project = connect(&path)?;
-    migrate(&project)?;
-    project
-        .execute(
-            "INSERT INTO project_meta (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![id, name, description.trim(), stamp],
-        )
-        .map_err(storage)?;
-    project
-        .execute(
-            "INSERT INTO graph_layouts (id, updated_at) VALUES ('default', ?1)",
-            [&stamp],
-        )
-        .map_err(storage)?;
     let summary = ProjectSummary {
-        id: id.clone(),
+        id,
         name,
         description: description.trim().to_string(),
         path: path.display().to_string(),
         updated_at: stamp.clone(),
         last_opened_at: stamp,
     };
-    upsert_project(app, &summary)?;
+    fs::File::create_new(&path).map_err(storage)?;
+    let result = (|| {
+        let mut project = connect(&path)?;
+        migrate(&project)?;
+        let tx = project.transaction().map_err(storage)?;
+        tx.execute(
+            "INSERT INTO project_meta (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![summary.id, summary.name, summary.description, summary.updated_at],
+        )
+        .map_err(storage)?;
+        tx.execute(
+            "INSERT INTO graph_layouts (id, updated_at) VALUES ('default', ?1)",
+            [&summary.updated_at],
+        )
+        .map_err(storage)?;
+        if let Some(views) = views {
+            let settings = serde_json::json!({ "views": views }).to_string();
+            super::studio::put(&tx, "settings", "workspace", &settings)?;
+        }
+        tx.commit().map_err(storage)?;
+        upsert_project(app, &summary)
+    })();
+    if let Err(err) = result {
+        fs::remove_file(&path).map_err(storage)?;
+        return Err(err);
+    }
     Ok(summary)
 }
 
@@ -103,7 +125,7 @@ pub fn update_project(
 /// 把项目标成刚刚打开。
 pub fn mark_opened(app: &Connection, id: &str) -> Result<ProjectSummary, ApiError> {
     let mut summary = get_project(app, id)?;
-    summary.last_opened_at = now();
+    summary.last_opened_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     upsert_project(app, &summary)?;
     Ok(summary)
 }

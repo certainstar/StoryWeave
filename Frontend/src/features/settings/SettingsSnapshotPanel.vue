@@ -19,9 +19,10 @@ const rows = computed(() =>
 )
 
 async function confirmRestore(snapshotAt: string) {
+  const { primary, secondary } = formatSnapshotDisplay(snapshotAt)
   const ok = await feedback.askConfirm({
     title: "恢复快照",
-    message: "用这份快照替换当前项目？替换前会再留一份。",
+    message: `用 ${primary}（${secondary}）替换当前项目？要保留当前版本，请先手动做一份快照。`,
     confirmLabel: "恢复",
     cancelLabel: "取消",
   })
@@ -36,7 +37,7 @@ async function confirmRestore(snapshotAt: string) {
       <h2>快照</h2>
       <button class="btn primary" type="button" @click="emit('backup')">做一份快照</button>
     </div>
-    <p class="lede">默认保留最近 10 份。恢复前会再做一份。</p>
+    <p class="lede">保留最近 10 份快照，未变化的内容共享存储。</p>
     <p v-if="!rows.length" class="empty">还没有快照。</p>
     <ul v-else class="snapshot-list snapshot-list-rich">
       <li v-for="snapshot in rows" :key="snapshot.snapshotAt" class="snapshot-row-rich">
@@ -44,8 +45,8 @@ async function confirmRestore(snapshotAt: string) {
           <AppIcon name="layers" :size="18" />
         </div>
         <p class="snapshot-meta">
-          <time class="snapshot-at" :datetime="snapshot.snapshotAt">{{ snapshot.display.primary }}</time>
-          <span v-if="snapshot.display.relative" class="snapshot-relative">{{ snapshot.display.relative }}</span>
+          <time class="snapshot-at" :datetime="snapshot.display.datetime">{{ snapshot.display.primary }}</time>
+          <span class="snapshot-relative">{{ snapshot.display.secondary }}</span>
         </p>
         <button class="btn snapshot-restore-btn" type="button" @click="confirmRestore(snapshot.snapshotAt)">恢复</button>
       </li>

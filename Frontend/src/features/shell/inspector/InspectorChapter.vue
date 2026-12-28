@@ -2,6 +2,8 @@
 import type { Chapter, Scene } from "../../../domain/types"
 import { toggleId } from "./inspectorForm"
 import VocabField from "../../../components/ui/VocabField.vue"
+import StudioBacklinks from "../../world/StudioBacklinks.vue"
+import InspectorDateField from "./InspectorDateField.vue"
 import InspectorDelete from "./InspectorDelete.vue"
 import InspectorSceneRow from "./InspectorSceneRow.vue"
 import { useWorkspace } from "../../../stores/workspace"
@@ -14,6 +16,7 @@ const store = useWorkspace()
   <h2>{{ chapter.title }}</h2>
   <label class="field-label">标题</label>
   <input v-model="chapter.title" type="text" @input="store.scheduleChapter(chapter.id)">
+  <InspectorDateField :key="chapter.id" v-model="chapter.storyDate" label="章节故事日期" @change="store.scheduleChapter(chapter.id)" />
   <VocabField
     id="chapter-status"
     v-model="chapter.status"
@@ -29,6 +32,7 @@ const store = useWorkspace()
     <button class="btn" type="button" @click="store.moveChapter(chapter.id, -1)">上移</button>
     <button class="btn" type="button" @click="store.moveChapter(chapter.id, 1)">下移</button>
   </div>
+  <StudioBacklinks kind="chapter" :id="chapter.id" />
   <p class="field-label">出场人物</p>
   <div class="stack">
     <label v-for="person in store.characters" :key="person.id" class="check">

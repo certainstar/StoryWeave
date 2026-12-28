@@ -55,7 +55,11 @@ export function createInvokeRepository(): StoryRepository {
     vocabListForProject: (projectId) => call<Vocab>("vocab_list_for_project", { projectId }),
     vocabEnsure: (projectId, category, label) => call<Vocab>("vocab_ensure", { projectId, category, label }),
     projectList: () => call<ProjectSummary[]>("project_list"),
-    projectCreate: (name, description) => call("project_create", { name, description }),
+    projectCreate: (name, description, views) => call("project_create", { name, description, views }),
+    studioList: projectId => call("studio_list", { projectId }),
+    studioGet: (projectId, kind, id) => call("studio_get", { projectId, kind, id }),
+    studioPut: (projectId, row) => call("studio_put", { projectId, ...row }),
+    studioDelete: (projectId, kind, id) => call("studio_delete", { projectId, kind, id }),
     projectOpen: (id) => call("project_open", { id }),
     projectUpdate: (id, name, description) => call("project_update", { id, name, description }),
     async projectClose(id) {
@@ -65,13 +69,15 @@ export function createInvokeRepository(): StoryRepository {
       await call("project_delete", { id })
     },
     characterList: (projectId) => call("character_list", { projectId }),
-    characterCreate: (projectId, name) => call("character_create", { projectId, name }),
+    characterCreate: (projectId, name, birthDate, profile) =>
+      call("character_create", { ...profile, projectId, name, birthDate }),
     characterUpdate: (projectId, character) =>
       call("character_update", {
         projectId,
         id: character.id,
         name: character.name,
         aliases: character.aliases,
+        birthDate: character.birthDate === null ? "" : character.birthDate,
         role: character.role,
         appearance: character.appearance,
         personality: character.personality,
@@ -141,7 +147,7 @@ export function createInvokeRepository(): StoryRepository {
     arcSetEvents: (projectId, id, eventIds) => call("story_arc_set_events", { projectId, id, eventIds }),
     arcReorder: (projectId, ids) => call("story_arc_reorder", { projectId, ids }),
     chapterList: (projectId) => call("chapter_list", { projectId }),
-    chapterCreate: (projectId, title) => call("chapter_create", { projectId, title }),
+    chapterCreate: (projectId, title, storyDate) => call("chapter_create", { projectId, title, storyDate }),
     chapterUpdate: (projectId, chapter) =>
       call<Chapter>("chapter_update", {
         projectId,
@@ -150,6 +156,7 @@ export function createInvokeRepository(): StoryRepository {
         status: chapter.status,
         summary: chapter.summary,
         content: chapter.content,
+        storyDate: chapter.storyDate === null ? "" : chapter.storyDate,
         characterIds: chapter.characterIds,
         eventIds: chapter.eventIds,
       }),
@@ -158,7 +165,7 @@ export function createInvokeRepository(): StoryRepository {
     },
     chapterReorder: (projectId, ids) => call("chapter_reorder", { projectId, ids }),
     sceneList: (projectId, chapterId) => call("scene_list", { projectId, chapterId }),
-    sceneCreate: (projectId, chapterId, title) => call("scene_create", { projectId, chapterId, title }),
+    sceneCreate: (projectId, chapterId, title, storyDate) => call("scene_create", { projectId, chapterId, title, storyDate }),
     sceneUpdate: (projectId, scene) =>
       call<Scene>("scene_update", {
         projectId,
@@ -166,6 +173,7 @@ export function createInvokeRepository(): StoryRepository {
         title: scene.title,
         summary: scene.summary,
         storyTime: scene.storyTime ?? "",
+        storyDate: scene.storyDate === null ? "" : scene.storyDate,
       }),
     async sceneDelete(projectId, id) {
       await call("scene_delete", { projectId, id })

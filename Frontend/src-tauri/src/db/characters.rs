@@ -1,7 +1,7 @@
 //! 人物档案读写。
 
 use super::maps::map_character;
-use super::support::{new_id, now, storage, to_json};
+use super::support::{checked_date, new_id, now, storage, to_json};
 use super::vocab_ext::{ensure_label, CAT_CHARACTER_STATUS};
 use crate::domain::{require_name, require_vocab_label};
 use crate::error::ApiError;
@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 pub fn list_characters(conn: &Connection) -> Result<Vec<Character>, ApiError> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, name, aliases_json, role, appearance, personality, goal, background, notes, status, created_at, updated_at
+            "SELECT id, name, aliases_json, role, appearance, personality, goal, background, notes, status, created_at, updated_at, birth_date
              FROM characters ORDER BY name",
         )
         .map_err(storage)?;
@@ -30,6 +30,7 @@ pub fn create_character(conn: &Connection, input: CharacterInput) -> Result<Char
         id: new_id(),
         name,
         aliases: input.aliases.unwrap_or_default(),
+        birth_date: checked_date(input.birth_date, None)?,
         role: input.role.unwrap_or_default(),
         appearance: input.appearance.unwrap_or_default(),
         personality: input.personality.unwrap_or_default(),
@@ -48,6 +49,7 @@ pub fn create_character(conn: &Connection, input: CharacterInput) -> Result<Char
 /// 修改人物。
 pub fn update_character(conn: &Connection, id: &str, input: CharacterInput) -> Result<Character, ApiError> {
     let mut character = get_character(conn, id)?;
+    character.birth_date = checked_date(input.birth_date, character.birth_date)?;
     if let Some(name) = input.name {
         character.name = require_name(&name)?;
     }
@@ -94,7 +96,7 @@ pub fn delete_character(conn: &Connection, id: &str) -> Result<String, ApiError>
 
 fn get_character(conn: &Connection, id: &str) -> Result<Character, ApiError> {
     conn.query_row(
-        "SELECT id, name, aliases_json, role, appearance, personality, goal, background, notes, status, created_at, updated_at
+        "SELECT id, name, aliases_json, role, appearance, personality, goal, background, notes, status, created_at, updated_at, birth_date
          FROM characters WHERE id = ?1",
         [id],
         map_character,
@@ -106,11 +108,11 @@ fn get_character(conn: &Connection, id: &str) -> Result<Character, ApiError> {
 
 fn save_character(conn: &Connection, character: &Character) -> Result<(), ApiError> {
     conn.execute(
-        "INSERT INTO characters (id, name, aliases_json, role, appearance, personality, goal, background, notes, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        "INSERT INTO characters (id, name, aliases_json, role, appearance, personality, goal, background, notes, status, created_at, updated_at, birth_date)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
             name = ?2, aliases_json = ?3, role = ?4, appearance = ?5, personality = ?6,
-            goal = ?7, background = ?8, notes = ?9, status = ?10, updated_at = ?12",
+            goal = ?7, background = ?8, notes = ?9, status = ?10, updated_at = ?12, birth_date = ?13",
         params![
             character.id,
             character.name,
@@ -123,7 +125,8 @@ fn save_character(conn: &Connection, character: &Character) -> Result<(), ApiErr
             character.notes,
             character.status,
             character.created_at,
-            character.updated_at
+            character.updated_at,
+            character.birth_date
         ],
     )
     .map_err(storage)?;

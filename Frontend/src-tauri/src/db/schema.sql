@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS characters (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     aliases_json TEXT NOT NULL DEFAULT '[]',
+    birth_date TEXT,
     role TEXT NOT NULL DEFAULT '',
     appearance TEXT NOT NULL DEFAULT '',
     personality TEXT NOT NULL DEFAULT '',
@@ -100,6 +101,7 @@ CREATE TABLE IF NOT EXISTS chapters (
     title TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT '构思中',
     summary TEXT NOT NULL DEFAULT '',
+    story_date TEXT,
     content TEXT NOT NULL DEFAULT '',
     sort_order INTEGER NOT NULL,
     created_at TEXT NOT NULL,
@@ -130,6 +132,7 @@ CREATE TABLE IF NOT EXISTS scenes (
     title TEXT NOT NULL,
     summary TEXT NOT NULL DEFAULT '',
     story_time TEXT,
+    story_date TEXT,
     sort_order INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -153,4 +156,12 @@ CREATE TABLE IF NOT EXISTS graph_layouts (
     viewport_json TEXT NOT NULL DEFAULT '{"x":0,"y":0,"zoom":1}',
     nodes_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
+);
+
+-- 一条资料一行，底图按地图 ID 独立读取。正文里的关联允许指向已删除的对象。
+CREATE TABLE IF NOT EXISTS studio (
+    kind TEXT NOT NULL CHECK (kind IN ('settings', 'world', 'thread', 'map', 'asset')),
+    id TEXT NOT NULL CHECK (kind <> 'settings' OR id = 'workspace'),
+    data TEXT NOT NULL CHECK (json_valid(data)),
+    PRIMARY KEY (kind, id)
 );

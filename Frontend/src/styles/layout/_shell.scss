@@ -17,12 +17,16 @@
   min-height: 0;
 }
 
-.shell.is-nav-collapsed .nav button .nav-label {
+.shell.is-nav-collapsed .nav button :is(.nav-label, .nav-index) {
   display: none;
 }
 
 .app.is-settings .shell {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.shell.is-nav-collapsed .nav {
+  padding-inline: 6px;
 }
 
 .shell.is-nav-collapsed .nav button {
@@ -50,6 +54,11 @@
   transform: translateX(0);
 }
 
+// 地图固定铺满可用高度，给默认停在右下角的新建按钮留出图层状态栏。
+.shell .workspace-scroll:has(.maps-view) {
+  padding-bottom: 72px;
+}
+
 .nav-toggle {
   display: none;
 }
@@ -61,6 +70,10 @@
 
   .shell.is-nav-expanded {
     --shell-nav: var(--nav);
+  }
+
+  .shell .workspace-scroll {
+    padding: 18px 16px 44px;
   }
 
   .shell:not(.is-nav-expanded) .nav button .nav-label {

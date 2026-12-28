@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"墨织主窗口。文件和数据库只在 Rust 里访问。","local":true,"windows":["main"],"permissions":["core:default","allow-storyweave"]}}
+{"default":{"identifier":"default","description":"墨织主窗口与本机项目窗口。文件和数据库只在 Rust 里访问。","local":true,"windows":["main","project-*"],"permissions":["core:default","allow-storyweave"]}}

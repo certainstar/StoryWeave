@@ -1,23 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue"
 import AppIcon from "../../components/ui/AppIcon.vue"
-import type { ViewId, ViewIconId } from "../../domain/types"
+import type { ViewIconId } from "../../domain/types"
+import { viewForKind } from "../../domain/studio"
 import { useWorkspace } from "../../stores/workspace"
-import { SEARCH_KIND_LABEL, groupSearchHits } from "./searchHelpers"
+import { groupSearchHits } from "./searchHelpers"
 
 const store = useWorkspace()
 const query = ref("")
 const root = ref<HTMLElement | null>(null)
 let searchTimer = 0
-
-const kindView: Record<string, ViewId> = {
-  character: "characters",
-  event: "timeline",
-  arc: "arcs",
-  chapter: "chapters",
-  note: "notes",
-  relation: "graph",
-}
 
 const kindIcon: Record<string, ViewIconId> = {
   character: "users",
@@ -26,6 +18,9 @@ const kindIcon: Record<string, ViewIconId> = {
   chapter: "book-open",
   note: "sticky-note",
   relation: "git-branch",
+  world: "globe",
+  thread: "route",
+  map: "map",
 }
 
 const groups = computed(() => groupSearchHits(store.searchHits))
@@ -41,15 +36,20 @@ function onSearch() {
 }
 
 function close() {
+  window.clearTimeout(searchTimer)
+  void store.search("")
   store.searchOpen = false
   query.value = ""
 }
 
 function openHit(kind: string, id: string) {
-  const view = kindView[kind]
+  const view = viewForKind(kind)
   if (!view) return
   close()
-  store.select({ kind: kind as "character", id }, view)
+  if (kind === "world" || kind === "map" || kind === "thread") void store.openStudio(kind, id)
+  else if (kind === "character" || kind === "event" || kind === "arc" || kind === "chapter" || kind === "note" || kind === "relation") {
+    void store.select({ kind, id }, view)
+  }
 }
 
 function onDocumentClick(event: MouseEvent) {
@@ -77,15 +77,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="root" class="search-wrap">
+  <div ref="root" class="search-wrap" data-tour="search">
     <div class="search-field">
       <AppIcon class="search-icon" name="search" :size="16" />
       <input
         v-model="query"
         class="search"
         type="search"
-        placeholder="搜索人物、事件、章节和笔记"
-        aria-label="搜索人物、事件、章节和笔记"
+        placeholder="搜索当前项目"
+        aria-label="搜索当前项目已启用的板块"
         aria-controls="search-results"
         :aria-expanded="open"
         autocomplete="off"

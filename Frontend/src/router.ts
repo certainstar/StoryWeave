@@ -12,6 +12,9 @@ const workbenchChildren: RouteRecordRaw[] = [
   { path: "chapters", name: "chapters", component: () => import("./features/chapters/ChaptersView.vue") },
   { path: "notes", name: "notes", component: () => import("./features/notes/NotesView.vue") },
   { path: "reader", name: "reader", component: () => import("./features/reader/ReaderView.vue") },
+  { path: "world", name: "world", component: () => import("./features/world/WorldView.vue") },
+  { path: "maps", name: "maps", component: () => import("./features/maps/MapsView.vue") },
+  { path: "foreshadowing", name: "foreshadowing", component: () => import("./features/foreshadowing/ForeshadowingView.vue") },
   { path: "settings", name: "settings", component: () => import("./features/settings/SettingsView.vue") },
 ]
 

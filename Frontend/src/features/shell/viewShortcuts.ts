@@ -1,15 +1,4 @@
-import type { ViewId } from "../../domain/types"
-
-const ALT_VIEWS: Record<string, ViewId> = {
-  "1": "overview",
-  "2": "characters",
-  "3": "graph",
-  "4": "arcs",
-  "5": "timeline",
-  "6": "chapters",
-  "7": "notes",
-  "8": "reader",
-}
+import { VIEWS, type ViewId } from "../../domain/types"
 
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
@@ -20,17 +9,17 @@ function isTypingTarget(target: EventTarget | null) {
 }
 
 /** Alt+1…8 切换工作台视图（输入框内不触发）。 */
-export function handleViewShortcut(event: KeyboardEvent, onView: (id: ViewId) => void): boolean {
+export function handleViewShortcut(event: KeyboardEvent, onView: (id: ViewId) => void, enabled = (_: ViewId) => true): boolean {
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
   if (isTypingTarget(event.target)) return false
-  const view = ALT_VIEWS[event.key]
-  if (!view) return false
-  onView(view)
+  const view = VIEWS.find(v => viewShortcutLabel(v.index) === `Alt+${event.key}`)
+  if (!view || !enabled(view.id)) return false
+  onView(view.id)
   event.preventDefault()
   return true
 }
 
 export function viewShortcutLabel(index: string) {
   const digit = Number.parseInt(index, 10)
-  return Number.isFinite(digit) ? `Alt+${digit}` : ""
+  return digit >= 1 && digit <= 8 ? `Alt+${digit}` : ""
 }

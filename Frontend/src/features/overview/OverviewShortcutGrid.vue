@@ -1,27 +1,28 @@
 <script setup lang="ts">
-export interface ShortcutAction {
-  label: string
-  count: number
-  hint?: string
-}
+import { ArrowUpRight } from "lucide-vue-next"
+import { VIEWS } from "../../domain/types"
+import AppIcon from "../../components/ui/AppIcon.vue"
+import type { OverviewShortcut } from "./overviewHelpers"
 
-defineProps<{ items: ShortcutAction[] }>()
+defineProps<{ items: OverviewShortcut[] }>()
 
 const emit = defineEmits<{ run: [index: number] }>()
 </script>
 
 <template>
-  <div class="shortcut-grid">
+  <div class="overview-links">
     <button
       v-for="(item, index) in items"
       :key="item.label"
-      class="shortcut-card"
+      class="overview-link"
       type="button"
       @click="emit('run', index)"
     >
-      <span class="shortcut-value">{{ item.count }}</span>
+      <AppIcon :name="VIEWS.find(view => view.id === item.view)!.icon" :size="18" />
       <strong>{{ item.label }}</strong>
-      <span class="lede">{{ item.hint || "点按开始" }}</span>
+      <span class="shortcut-value">{{ item.count }}</span>
+      <span class="hint">{{ item.hint }}</span>
+      <ArrowUpRight :size="15" />
     </button>
   </div>
 </template>

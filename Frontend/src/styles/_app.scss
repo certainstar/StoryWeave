@@ -89,7 +89,7 @@ button { cursor: pointer; }
   position: relative;
   z-index: 50;
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(220px, 440px) auto;
+  grid-template-columns: minmax(200px, 1fr) minmax(220px, 440px) max-content;
   align-items: center;
   gap: 16px;
   padding: 0 18px;
@@ -248,6 +248,90 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 
+.save-status {
+  position: relative;
+  display: flex;
+  flex: 0 0 128px;
+  height: 32px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+
+  &__time {
+    display: inline-block;
+    width: 8ch;
+    text-align: right;
+  }
+
+  &__dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    color: var(--seal);
+  }
+
+  &[data-phase="queued"] &__dot { border-color: currentColor; }
+  &[data-phase="writing"] &__dot { background: currentColor; }
+
+  &[data-slow] &__dot {
+    background: transparent;
+    border-color: currentColor;
+    border-right-color: transparent;
+    animation: save-spin 0.9s linear infinite;
+  }
+
+  &[data-phase="error"] { color: var(--seal); }
+
+  &__retry {
+    border: 0;
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: color-mix(in srgb, var(--seal) 8%, transparent);
+
+    &:hover, &:focus-visible {
+      background: color-mix(in srgb, var(--seal) 16%, transparent);
+    }
+  }
+
+  &__detail {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    width: max-content;
+    max-width: min(320px, 50vw);
+    max-height: 50vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    background: var(--sheet);
+    color: var(--ink);
+  }
+
+  &:hover &__detail, &:focus-within &__detail { display: block; }
+
+  &__announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+}
+
+@keyframes save-spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .save-status[data-slow] .save-status__dot { animation: none; }
+}
+
 .toolbar input[type="text"] {
   width: 220px;
   border: 1px solid var(--line);
@@ -268,7 +352,12 @@ button { cursor: pointer; }
   overflow: auto;
 }
 
-.nav { padding: 16px 12px; }
+.nav {
+  padding: 16px 12px;
+  background: color-mix(in srgb, var(--sheet) 84%, transparent);
+  backdrop-filter: blur(12px);
+  border-right: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
 
 .nav button {
   display: flex;
@@ -280,20 +369,17 @@ button { cursor: pointer; }
   border: 0;
   border-radius: 999px;
   padding: 9px 12px;
-  color: color-mix(in srgb, var(--ink) 78%, var(--muted));
+  color: var(--ink);
   user-select: none;
   -webkit-user-select: none;
 }
 
-.nav .nav-label {
-  text-shadow:
-    0 0 10px color-mix(in srgb, var(--sheet) 85%, white),
-    0 1px 2px color-mix(in srgb, var(--sheet) 55%, transparent);
+.nav button:hover {
+  background: var(--wash);
 }
 
 .nav button[aria-current="page"] {
-  background: color-mix(in srgb, var(--sheet) 90%, var(--wash));
-  color: var(--ink);
+  background: color-mix(in srgb, var(--seal) 11%, var(--sheet));
   font-weight: 600;
   box-shadow: inset 3px 0 0 var(--seal);
 }
@@ -302,7 +388,7 @@ button { cursor: pointer; }
   font-variant-numeric: tabular-nums;
   font-family: var(--serif);
   font-size: 12px;
-  color: var(--seal);
+  color: color-mix(in srgb, var(--seal) 50%, var(--ink));
 }
 
 .workspace {
@@ -449,36 +535,13 @@ button { cursor: pointer; }
   text-align: left;
 }
 
-.split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  margin-top: 16px;
-}
-
-.editor, .card, .inspector-block {
+.card, .inspector-block {
   border-radius: var(--radius);
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
 
-.editor, .card { border: 1px solid var(--line); }
-
-.editor textarea {
-  display: block;
-  width: 100%;
-  min-height: 360px;
-  border: 0;
-  resize: vertical;
-  padding: 16px 18px;
-  background: transparent;
-  line-height: 1.75;
-  font-family: var(--serif);
-  font-size: 16px;
-}
-
-.card { padding: 14px 16px; margin-bottom: 12px; }
+.card { border: 1px solid var(--line); padding: 14px 16px; margin-bottom: 12px; }
 
 .card header, .theme-card {
   display: flex;

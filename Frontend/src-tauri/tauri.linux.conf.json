@@ -1,0 +1,11 @@
+{
+  "productName": "StoryWeave",
+  "bundle": {
+    "targets": ["deb", "appimage"],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "StoryWeave.desktop.hbs"
+      }
+    }
+  }
+}

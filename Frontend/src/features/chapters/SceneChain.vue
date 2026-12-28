@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from "vue"
+import { ChevronRight, Plus } from "lucide-vue-next"
+import { computed, ref, useTemplateRef, watch } from "vue"
 import { handleLinearArrowKey } from "../../domain/gridKeyboard"
 import { reorderIds } from "../../domain/reorder"
 import { useWorkspace } from "../../stores/workspace"
@@ -12,6 +13,13 @@ const track = useTemplateRef("track")
 const dragId = ref("")
 
 const scenes = computed(() => scenesForChapter(store.scenes, props.chapterId))
+const expanded = ref(false)
+watch(() => store.createdTarget, target => {
+  if (target?.kind === "scene" && scenes.value.some(scene => scene.id === target.id)) expanded.value = true
+})
+watch(() => store.selection, target => {
+  if (target?.kind === "scene" && scenes.value.some(scene => scene.id === target.id)) expanded.value = true
+}, { immediate: true })
 
 function pick(sceneId: string) {
   store.select({ kind: "scene", id: sceneId }, "chapters")
@@ -48,12 +56,14 @@ function onTrackKey(event: KeyboardEvent) {
 <template>
   <div class="scene-chain">
     <div class="scene-chain-head">
-      <h3>场景串联</h3>
-      <button class="btn" type="button" @click="store.createScene(chapterId)">新增场景</button>
+      <button class="editor-command" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+        <ChevronRight :size="16" />场景串联（{{ scenes.length }}）
+      </button>
+      <button class="editor-command" type="button" @click="store.createScene(chapterId)"><Plus :size="16" />新增场景</button>
     </div>
-    <p v-if="!scenes.length" class="empty">这一章还没有场景。拖拽卡片可调整叙述节拍。</p>
+    <p v-if="expanded && !scenes.length" class="empty">这一章还没有场景。</p>
     <ol
-      v-else
+      v-else-if="expanded"
       ref="track"
       class="scene-track"
       tabindex="0"

@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue"
+import { computed, ref, useId, useTemplateRef } from "vue"
+import { Check } from "lucide-vue-next"
 import AppIcon from "./AppIcon.vue"
+import { useChoiceMenu } from "./useChoiceMenu"
+
+type Option = { value: string; label: string; detail?: string; disabled?: boolean }
 
 const props = withDefaults(
   defineProps<{
     modelValue: string
-    options: readonly string[]
+    options: readonly (string | Option)[]
+    compact?: boolean
     id?: string
     disabled?: boolean
     placeholder?: string
@@ -18,98 +23,102 @@ const emit = defineEmits<{ "update:modelValue": [value: string] }>()
 
 const open = ref(false)
 const root = useTemplateRef("root")
+const menu = useTemplateRef("menu")
+const listId = `sw-select-${useId()}`
 const activeIndex = ref(-1)
+const items = computed(() => props.options.map((item): Option =>
+  typeof item === "string" ? { value: item, label: item } : item))
+const selected = computed(() => items.value.find(item => item.value === props.modelValue))
 
-const label = computed(() => props.options.find((item) => item === props.modelValue) ?? props.placeholder)
+const { revealActive } = useChoiceMenu(root, menu, open, activeIndex)
 
 function toggle() {
   if (props.disabled) return
   open.value = !open.value
   if (open.value) {
-    const idx = props.options.indexOf(props.modelValue)
-    activeIndex.value = idx >= 0 ? idx : 0
+    const idx = items.value.findIndex(item => item === selected.value && !item.disabled)
+    activeIndex.value = idx >= 0 ? idx : items.value.findIndex(item => !item.disabled)
+    revealActive()
   }
 }
 
-function pick(value: string) {
-  emit("update:modelValue", value)
-  open.value = false
-}
-
-function onDocClick(event: MouseEvent) {
-  const el = root.value
-  if (!el || el.contains(event.target as Node)) return
+function pick(item?: Option) {
+  if (!item || item.disabled) return
+  emit("update:modelValue", item.value)
   open.value = false
 }
 
 function onKey(event: KeyboardEvent) {
-  if (props.disabled) return
+  if (props.disabled || event.isComposing || event.keyCode === 229) return
   if (!open.value) {
-    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+    if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
       event.preventDefault()
-      open.value = true
-      activeIndex.value = Math.max(0, props.options.indexOf(props.modelValue))
+      toggle()
     }
     return
   }
   if (event.key === "Escape") {
     event.preventDefault()
+    event.stopPropagation()
     open.value = false
     return
   }
-  if (event.key === "ArrowDown") {
+  if (event.key === "Tab") open.value = false
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault()
-    activeIndex.value = Math.min(props.options.length - 1, activeIndex.value + 1)
+    const step = event.key === "ArrowDown" ? 1 : -1
+    let index = activeIndex.value + step
+    while (items.value[index]?.disabled) index += step
+    if (items.value[index]) {
+      activeIndex.value = index
+      revealActive()
+    }
   }
-  if (event.key === "ArrowUp") {
+  if (event.key === "Enter" || event.key === " ") {
     event.preventDefault()
-    activeIndex.value = Math.max(0, activeIndex.value - 1)
-  }
-  if (event.key === "Enter" && activeIndex.value >= 0) {
-    event.preventDefault()
-    pick(props.options[activeIndex.value] ?? props.modelValue)
+    pick(items.value[activeIndex.value])
   }
 }
-
-onMounted(() => document.addEventListener("pointerdown", onDocClick))
-onUnmounted(() => document.removeEventListener("pointerdown", onDocClick))
 </script>
 
 <template>
   <div
     ref="root"
     class="sw-select-root"
-    :class="{ 'is-open': open, 'is-disabled': disabled }"
+    :class="{ 'is-open': open, 'is-disabled': disabled, 'is-compact': compact }"
   >
     <button
       :id="id"
       type="button"
       class="sw-select-trigger"
       :disabled="disabled"
+      role="combobox"
       :aria-label="ariaLabel"
+      :aria-controls="open ? listId : undefined"
+      :aria-activedescendant="open && activeIndex >= 0 ? `${listId}-opt-${activeIndex}` : undefined"
       aria-haspopup="listbox"
       :aria-expanded="open"
       @click="toggle"
       @keydown="onKey"
     >
-      <span class="sw-select-value" :class="{ 'is-placeholder': !options.includes(modelValue) }">{{ label }}</span>
+      <slot name="icon" />
+      <span class="sw-select-value" :title="selected?.label" :class="{ 'is-placeholder': !selected }">{{ selected?.label ?? placeholder }}</span>
+      <small v-if="selected?.detail">{{ selected.detail }}</small>
       <AppIcon name="chevron-down" :size="16" class="sw-select-chevron" />
     </button>
-    <ul v-if="open" class="sw-select-menu" role="listbox" :aria-activedescendant="activeIndex >= 0 ? `${id}-opt-${activeIndex}` : undefined">
-      <li
-        v-for="(option, index) in options"
-        :id="`${id}-opt-${index}`"
-        :key="option"
-        role="option"
-        class="sw-select-option"
-        :class="{ 'is-on': option === modelValue, 'is-active': index === activeIndex }"
-        :aria-selected="option === modelValue"
-        @mouseenter="activeIndex = index"
-        @click="pick(option)"
-      >
-        <span class="sw-select-check" aria-hidden="true">{{ option === modelValue ? "✓" : "" }}</span>
-        {{ option }}
-      </li>
-    </ul>
+    <Teleport to="body">
+      <ul v-if="open" :id="listId" ref="menu" class="sw-select-menu is-compact"
+        role="listbox" :aria-label="ariaLabel" @mousedown.prevent>
+        <li v-for="(item, index) in items" :id="`${listId}-opt-${index}`" :key="item.value"
+          role="option" class="sw-select-option"
+          :class="{ 'is-on': item === selected, 'is-active': index === activeIndex }"
+          :aria-selected="item === selected" :aria-disabled="item.disabled"
+          @mousemove="!item.disabled && (activeIndex = index)" @click="pick(item)">
+          <span class="sw-select-check" aria-hidden="true"><Check v-if="item === selected" :size="15" /></span>
+          <span class="sw-select-value" :title="item.label">{{ item.label }}</span>
+          <small v-if="item.detail">{{ item.detail }}</small>
+        </li>
+      </ul>
+    </Teleport>
   </div>
 </template>

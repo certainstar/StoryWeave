@@ -17,11 +17,6 @@
 }
 
 .arc-lane:hover,
-.arc-lane {
-  animation: timeline-in 0.4s ease backwards;
-  animation-delay: calc(var(--lane-i, 0) * 0.05s);
-}
-
 .arc-lane:focus-visible {
   border-color: color-mix(in srgb, var(--seal) 30%, var(--line));
   box-shadow: 0 12px 32px color-mix(in srgb, var(--ink) 7%, transparent);

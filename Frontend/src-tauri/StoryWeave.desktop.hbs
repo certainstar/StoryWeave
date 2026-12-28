@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Name[zh_CN]=墨织
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{{exec}}}
+Icon={{icon}}
+Terminal=false
+Categories={{categories}}
+Actions=NewWindow;RecentProjects;
+
+[Desktop Action NewWindow]
+Name=新建窗口
+Exec={{{exec}}} --new-window
+
+[Desktop Action RecentProjects]
+Name=最近项目
+Exec={{{exec}}} --recent

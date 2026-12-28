@@ -10,10 +10,18 @@ app.use(pinia)  // 使用状态管理
 app.use(router)  // 使用路由
 
 import { useWorkspace } from "./stores/workspace"
+import { VIEWS } from "./domain/types"
 router.beforeEach(async (to, from) => {
-  if (!from.name || to.name === from.name) return true
+  if (!from.name) return true
   const store = useWorkspace()
-  if (!store.project && to.name !== "home") return true
+  if (to.name === "home" && store.project) return store.closeProject()
+  if (!store.project) return true
+  if (typeof to.params.id === "string" && to.params.id !== store.project.id) {
+    if (!await store.loadProject(to.params.id)) return false
+  }
+  const target = VIEWS.find(view => view.id === to.name)
+  if (target && !store.enabled(target.id)) return { name: "overview", params: to.params, replace: true }
+  if (to.name === from.name) return true
   return store.guardLeave()
 })
 

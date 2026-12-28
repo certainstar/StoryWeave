@@ -1,4 +1,5 @@
-import type { Character, Note, StoryArc, StoryEvent } from "../../../domain/types"
+import { reorderIds } from "../../../domain/reorder"
+import type { Character, Note, StoryEvent } from "../../../domain/types"
 import type { useWorkspace } from "../../../stores/workspace"
 
 type Store = ReturnType<typeof useWorkspace>
@@ -32,30 +33,33 @@ export function nameOf(store: Store, id: string) {
   return store.characters.find((item) => item.id === id)?.name || "未命名人物"
 }
 
-export function eventTitle(store: Store, id: string) {
-  return store.events.find((item) => item.id === id)?.title || "未命名事件"
-}
-
 export function relationsOf(store: Store, id: string) {
   return store.relations.filter((entry) => entry.sourceId === id || entry.targetId === id)
 }
 
-export function eventsNotIn(store: Store, ids: string[]) {
-  return store.events.filter((entry) => !ids.includes(entry.id))
+/** 同名事件保留各自的 ID 和时间，搜索只匹配标题。 */
+export function arcEventCandidates<T extends Pick<StoryEvent, "id" | "title">>(
+  events: T[], ids: string[], query: string,
+) {
+  const included = new Set(ids)
+  const term = query.trim().toLowerCase()
+  return events.filter(item => !included.has(item.id) && item.title.toLowerCase().includes(term))
 }
 
-/** 在故事线里挪动事件顺序。 */
-export async function moveArcEvent(store: Store, item: StoryArc, eventId: string, delta: number) {
-  const ids = [...item.eventIds]
-  const index = ids.indexOf(eventId)
-  const next = index + delta
-  if (index < 0 || next < 0 || next >= ids.length) return
-  const [moved] = ids.splice(index, 1)
-  ids.splice(next, 0, moved)
-  await store.setArcEvents(item.id, ids)
+export function addArcEvent(ids: string[], eventId: string) {
+  return !eventId || ids.includes(eventId) ? ids : [...ids, eventId]
 }
 
-export async function addArcEvent(store: Store, item: StoryArc, eventId: string) {
-  if (!eventId) return
-  await store.setArcEvents(item.id, [...item.eventIds, eventId])
+/** 将行前 / 行后的插入位置换成移走原项后的目标索引。 */
+export function arcDropIndex(from: number, over: number, offsetFromCenter: number) {
+  if (from < 0 || over < 0 || from === over) return -1
+  // 行高可能是小数，落在中心像素等同于直接移到该行。
+  if (Math.abs(offsetFromCenter) <= 1) return over
+  const slot = offsetFromCenter > 0 ? over + 1 : over
+  const to = from < slot ? slot - 1 : slot
+  return to === from ? -1 : to
+}
+
+export function moveArcEvent(ids: string[], eventId: string, to: number) {
+  return reorderIds(ids, ids.indexOf(eventId), to)
 }

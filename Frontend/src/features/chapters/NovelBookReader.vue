@@ -9,6 +9,7 @@ import {
 } from "../../domain/readerState"
 import ReaderBookmarkPanel from "../reader/ReaderBookmarkPanel.vue"
 import ReaderChapterNav from "../reader/ReaderChapterNav.vue"
+import { useWorkspaceMenu } from "../shell/workspaceContextMenu"
 import BookFlipEngine from "./BookFlipEngine.vue"
 
 const props = defineProps<{
@@ -18,6 +19,7 @@ const props = defineProps<{
 }>()
 
 const engineRef = ref<InstanceType<typeof BookFlipEngine> | null>(null)
+const menu = useWorkspaceMenu()
 const reduceMotion = ref(false)
 const currentPage = ref(0)
 const persist = ref(loadReaderState(props.projectId))
@@ -74,10 +76,10 @@ function bookmarkLabel(page: BookPage, index: number): string {
   return `第 ${index + 1} 页`
 }
 
-function addBookmark() {
-  const pageIndex = engineRef.value?.getCurrentIndex() ?? currentPage.value
+function addBookmark(pageIndex = engineRef.value?.getCurrentIndex() ?? currentPage.value) {
   if (persist.value.bookmarks.some((b) => b.pageIndex === pageIndex)) return
   const page = pages.value[pageIndex]
+  if (!page) return
   const mark: ReaderBookmark = {
     id: newBookmarkId(),
     pageIndex,
@@ -103,7 +105,23 @@ function go(delta: number) {
   engineRef.value?.go(delta)
 }
 
+function onReaderMenu(event: MouseEvent) {
+  const index = engineRef.value?.getCurrentIndex() ?? currentPage.value
+  const mark = persist.value.bookmarks.find((item) => item.pageIndex === index)
+  menu.show(event, [
+    mark
+      ? { label: "移除当前页书签", run: () => removeBookmark(mark.id) }
+      : { label: "添加书签", run: () => addBookmark(index) },
+  ])
+}
+
+function guardFlip(event: MouseEvent) {
+  if (event.button === 2 || event.ctrlKey) event.stopPropagation()
+}
+
 function onKey(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+  if ((event.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return
   if (event.key === "ArrowRight" || event.key === "PageDown") {
     event.preventDefault()
     go(1)
@@ -111,9 +129,6 @@ function onKey(event: KeyboardEvent) {
     event.preventDefault()
     go(-1)
   } else if (event.key === "b" || event.key === "B") {
-    if (event.metaKey || event.ctrlKey || event.altKey) return
-    const tag = (event.target as HTMLElement)?.tagName
-    if (tag === "INPUT" || tag === "TEXTAREA") return
     event.preventDefault()
     addBookmark()
   }
@@ -141,9 +156,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="reader-stage">
+  <div class="reader-stage" @contextmenu="onReaderMenu">
     <ReaderChapterNav :chapters="chapterNav" :active-chapter="activeChapter" @jump="jumpTo" />
-    <div class="book-reader-embed" role="region" aria-label="翻阅">
+    <div class="book-reader-embed" role="region" aria-label="翻阅" tabindex="0" @mousedown.capture="guardFlip">
       <BookFlipEngine
         ref="engineRef"
         :pages="pages"

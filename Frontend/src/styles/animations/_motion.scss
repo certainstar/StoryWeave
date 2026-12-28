@@ -1,70 +1,50 @@
-@keyframes ink-drop {
-  0% {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.96);
+@keyframes paper-open {
+  from { opacity: 0; translate: 0 -4px; }
+}
+
+@keyframes paper-fade {
+  from { opacity: 0; }
+}
+
+.app .just-created {
+  outline: 2px solid color-mix(in srgb, var(--seal) 75%, transparent);
+  outline-offset: -2px;
+  scroll-margin: 12px;
+}
+
+@keyframes new-item {
+  from { opacity: .55; translate: 0 5px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app .just-created { animation: new-item 200ms ease-out; }
+  .app .vue-flow__edge.just-created { animation: paper-fade 200ms ease-out; }
+  .shell.is-inspector-open .inspector-scroll { animation: paper-fade 160ms ease-out; }
+  .arc-chip-move { transition: transform 180ms ease-out; }
+  .editor-command, .cm-person-info button, .nav button, .create-item, .workspace-menu-item, .chapter-card {
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, scale 120ms ease;
   }
-  35% {
-    opacity: 0.35;
+
+  .editor-command:active, .cm-person-info button:active, .nav button:active {
+    scale: .97;
   }
-  100% {
-    opacity: 0;
-    transform: translateY(24px) scale(1.05);
+
+  .editor-popover, .editor-panel, .editor-pinned, .modal-card, .scene-track {
+    animation: paper-open 180ms cubic-bezier(.2, .7, .3, 1);
+  }
+
+  // 保持浮层测量和指针命中区域稳定，尤其是从人名移向卡片时。
+  .cm-person-info, .workspace-menu, .create-menu {
+    animation: paper-fade 140ms ease-out;
   }
 }
 
-@keyframes ink-wash {
-  0% {
-  opacity: 0.42;
-    transform: scaleX(0.6);
-  }
-  100% {
-    opacity: 0;
-    transform: scaleX(1.2);
-  }
-}
-
-.app::after {
-  content: "";
-  position: fixed;
-  top: var(--top);
-  right: 12%;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--seal);
-  pointer-events: none;
-  z-index: 1;
-  opacity: 0;
-  animation: ink-drop 4.8s ease-in-out infinite;
-}
-
-.topbar::after {
-  content: "";
-  position: absolute;
-  left: 18%;
-  right: 28%;
-  bottom: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--seal) 55%, transparent), transparent);
-  transform-origin: center;
-  opacity: 0;
-  animation: ink-wash 6.5s ease-in-out infinite;
-  pointer-events: none;
-}
-
-.btn.primary:active,
-.nav button[aria-current="page"] {
-  animation: ink-grind 0.35s ease;
-}
-
-@keyframes ink-grind {
-  0% {
-    filter: brightness(1);
-  }
-  50% {
-    filter: brightness(0.92);
-  }
-  100% {
-    filter: brightness(1);
+@media (prefers-reduced-motion: reduce) {
+  .app *, .app *::before, .app *::after, .toast, .ui-tooltip-float, .modal-card {
+    transition-duration: 0s !important;
+    animation-delay: 0s !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }

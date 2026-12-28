@@ -3,11 +3,13 @@ import { computed, useTemplateRef } from "vue"
 import { handleGridArrowKey } from "../../domain/gridKeyboard"
 import { useWorkspace } from "../../stores/workspace"
 import PageHead from "../shell/PageHead.vue"
+import { useWorkspaceMenu } from "../shell/workspaceContextMenu"
 import ArcLaneCard from "./ArcLaneCard.vue"
 import { sortArcs } from "./arcsHelpers"
 import { useArcListReorder } from "./useArcReorder"
 
 const store = useWorkspace()
+const menu = useWorkspaceMenu()
 const list = useTemplateRef("list")
 const sorted = computed(() => sortArcs(store.arcs))
 
@@ -40,14 +42,15 @@ function onArcEventsReorder(arcId: string, eventIds: string[]) {
   <p v-if="!sorted.length" class="empty">还没有故事线。</p>
   <div v-else ref="list" class="arc-list" tabindex="0" aria-label="故事线列表" @keydown="onListKey">
     <ArcLaneCard
-      v-for="(arc, index) in sorted"
+      v-for="arc in sorted"
       :key="arc.id"
-      :lane-index="index"
+      :busy="store.arcEventsBusy.includes(arc.id)"
       :arc="arc"
       :events="store.events"
       :selected="store.selection?.kind === 'arc' && store.selection.id === arc.id"
       :lane-dragging="laneReorder.isDragging(arc.id)"
       :lane-drop-target="laneReorder.isOver(arc.id)"
+      @contextmenu="menu.entity($event, 'arc', arc.id)"
       @select="store.select({ kind: 'arc', id: arc.id })"
       @lane-handle-pointer-down="(e) => laneReorder.beginDrag(arc.id, e)"
       @arc-events-reorder="(ids) => onArcEventsReorder(arc.id, ids)"

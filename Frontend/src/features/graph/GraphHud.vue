@@ -18,7 +18,7 @@ useGraphFitShortcut(fit)
 <template>
   <Panel position="top-left" class="graph-hud-panel">
     <div class="graph-hud">
-      <UiTooltip label="新建人物档案" placement="bottom">
+      <UiTooltip v-if="store.enabled('characters')" label="新建人物档案" placement="bottom">
         <button class="graph-hud-btn" type="button" aria-label="新建人物档案" @click="store.createCharacter()">
           <AppIcon name="users" :size="18" :stroke-width="1.75" />
         </button>

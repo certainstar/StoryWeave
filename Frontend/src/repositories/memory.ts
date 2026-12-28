@@ -1,4 +1,6 @@
 import { DEFAULT_VOCAB, mergeVocab } from "../domain/vocab"
+import { isStoryDate } from "../domain/storyDate"
+import type { StudioRow } from "../domain/studio"
 import {
   type Chapter,
   type Character,
@@ -7,7 +9,6 @@ import {
   type ProjectSummary,
   type Relation,
   type Scene,
-  type Snapshot,
   type StoryArc,
   type StoryEvent,
   type Vocab,
@@ -18,8 +19,18 @@ import type { StoryRepository } from "./story"
 /** session存储键。 */
 const STORAGE_KEY = "storyweave.memory"
 
+function checkedDate(value?: string | null, current?: string | null) {
+  if (value === undefined) return current ?? null
+  const date = value?.trim()
+  if (!date) return null
+  if (!isStoryDate(date)) throw validation("INVALID_DATE", "请输入有效的 YYYY 或 YYYY-MM-DD 日期。")
+  return date
+}
+
 /** 快照内容。 */
 interface SnapshotBody {
+  studio?: StudioRow[]
+  vocabExtras?: Partial<Vocab>
   characters: Character[]  // 人物列表
   relations: Relation[]  // 关系列表
   events: StoryEvent[]  // 事件列表
@@ -33,6 +44,7 @@ interface SnapshotBody {
 
 /** 存储项目。 */
 interface StoredProject {
+  studio?: StudioRow[]
   summary: ProjectSummary  // 项目摘要
   characters: Character[]  // 人物列表
   relations: Relation[]  // 关系列表
@@ -42,7 +54,8 @@ interface StoredProject {
   scenes: Scene[]  // 场景列表
   notes: Note[]  // 笔记列表
   layout: GraphLayout  // 图谱布局
-  snapshots: Array<{ snapshotAt: string; body: SnapshotBody }>  // 快照列表
+  snapshots: StoredSnapshot[]
+  snapshotBlocks?: string[]
   vocabExtras?: Partial<Vocab>  // 项目自定义词表
 }
 
@@ -96,6 +109,18 @@ export function createMemoryRepository(): StoryRepository {
     if (!allowed.includes(value)) throw validation(reason, message)
   }
 
+  function replaceStudio(item: StoredProject, rows: StudioRow[]) {
+    const before = item.studio
+    item.studio = rows
+    try {
+      touch(item)
+    } catch (error) {
+      // 浏览器的存储配额比桌面版小。拒绝写入时仍能读取上一版底图。
+      item.studio = before
+      throw error
+    }
+  }
+
   return {
     async appGetState() {
       const previous = file.sessionRead ? true : file.clean  // 如果session未读取，则上次状态取决于clean状态
@@ -147,7 +172,7 @@ export function createMemoryRepository(): StoryRepository {
     async vocabEnsure(projectId, category, label) {
       const item = project(projectId)
       const trimmed = label.trim()
-      if (!trimmed) validation("EMPTY_NAME", "标签不能为空")
+      if (!trimmed) throw validation("EMPTY_NAME", "标签不能为空")
       const key =
         category === "character_status"
           ? "characterStatus"
@@ -167,7 +192,7 @@ export function createMemoryRepository(): StoryRepository {
     async projectList() {
       return [...file.projects].map((item) => item.summary).sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt))
     },
-    async projectCreate(name, description) {
+    async projectCreate(name, description, views) {
       const title = requireText(name)
       const stamp = now()
       const id = uid()
@@ -179,9 +204,35 @@ export function createMemoryRepository(): StoryRepository {
         updatedAt: stamp,
         lastOpenedAt: stamp,
       }
-      file.projects.unshift(emptyProject(summary))  // 创建一个空项目，并添加到项目列表最前面
-      persist()
+      const item = emptyProject(summary)
+      if (views) item.studio = [{ kind: "settings", id: "workspace", data: JSON.stringify({ views }) }]
+      file.projects.unshift(item)
+      try {
+        persist()
+      } catch (error) {
+        file.projects.shift()
+        throw error
+      }
       return summary
+    },
+    async studioList(projectId) {
+      return (project(projectId).studio ?? []).filter(row => row.kind !== "asset").map(row => ({ ...row }))
+    },
+    async studioGet(projectId, kind, id) {
+      return project(projectId).studio?.find(row => row.kind === kind && row.id === id)?.data ?? null
+    },
+    async studioPut(projectId, row) {
+      const item = project(projectId)
+      const rows = [...(item.studio ?? [])]
+      const index = rows.findIndex(r => r.kind === row.kind && r.id === row.id)
+      rows[index < 0 ? rows.length : index] = { ...row }
+      replaceStudio(item, rows)
+    },
+    async studioDelete(projectId, kind, id) {
+      const item = project(projectId)
+      replaceStudio(item, (item.studio ?? []).filter(row =>
+        row.id !== id || (row.kind !== kind && !(kind === "map" && row.kind === "asset")),
+      ))
     },
     async projectOpen(id) {
       const item = project(id)
@@ -207,35 +258,51 @@ export function createMemoryRepository(): StoryRepository {
       persist()
     },
     async characterList(projectId) {
-      return project(projectId).characters
+      // 工作台会把新建结果追加到自己的列表，不能共享仓库的数组。
+      return [...project(projectId).characters]
     },
-    async characterCreate(projectId, name) {
+    async characterCreate(projectId, name, birthDate, profile) {
       const item = project(projectId)
       const stamp = now()
       const character: Character = {
         id: uid(),
         name: requireText(name),
-        aliases: [],
-        role: "",
-        appearance: "",
-        personality: "",
-        goal: "",
-        background: "",
-        notes: "",
-        status: "在场",
+        aliases: [...(profile?.aliases ?? [])],
+        birthDate: checkedDate(birthDate),
+        role: profile?.role ?? "",
+        appearance: profile?.appearance ?? "",
+        personality: profile?.personality ?? "",
+        goal: profile?.goal ?? "",
+        background: profile?.background ?? "",
+        notes: profile?.notes ?? "",
+        status: profile?.status ?? "在场",
         createdAt: stamp,
         updatedAt: stamp,
       }
+      const previousExtras = item.vocabExtras
+      if (!mergeVocab(previousExtras).characterStatus.includes(character.status)) {
+        item.vocabExtras = {
+          ...previousExtras,
+          characterStatus: [character.status, ...(previousExtras?.characterStatus ?? [])],
+        }
+      }
       item.characters.push(character)
-      touch(item)
+      try {
+        touch(item)
+      } catch (error) {
+        item.characters.pop()
+        item.vocabExtras = previousExtras
+        throw error
+      }
       return character
     },
     async characterUpdate(projectId, character) {
       const item = project(projectId)
       const index = item.characters.findIndex((entry) => entry.id === character.id)
       if (index < 0) throw notFound()
-      oneOf(character.status, DEFAULT_VOCAB.characterStatus, "UNKNOWN_STATUS", "请选择一种人物状态～")
-      const next = { ...character, name: requireText(character.name), updatedAt: now() }
+      oneOf(character.status, mergeVocab(item.vocabExtras).characterStatus, "UNKNOWN_STATUS", "请选择一种人物状态～")
+      const birthDate = checkedDate(character.birthDate, item.characters[index].birthDate)
+      const next = { ...character, name: requireText(character.name), birthDate, updatedAt: now() }
       item.characters[index] = next
       touch(item)
       return next
@@ -256,7 +323,7 @@ export function createMemoryRepository(): StoryRepository {
       touch(item)
     },
     async relationList(projectId) {
-      return project(projectId).relations
+      return [...project(projectId).relations]
     },
     async relationCreate(projectId, relation) {
       const item = project(projectId)
@@ -352,11 +419,11 @@ export function createMemoryRepository(): StoryRepository {
       return [...item.events].sort((a, b) => a.sortOrder - b.sortOrder)
     },
     async arcList(projectId) {
-      return project(projectId).arcs
+      return project(projectId).arcs.map(arc => ({ ...arc, eventIds: [...arc.eventIds] }))
     },
     async arcCreate(projectId, title, kind = "支线") {
       const item = project(projectId)
-      oneOf(kind, DEFAULT_VOCAB.arcKinds, "UNKNOWN_KIND", "请选择一种故事线～")
+      oneOf(kind, mergeVocab(item.vocabExtras).arcKinds, "UNKNOWN_KIND", "请选择一种故事线～")
       const stamp = now()
       const arc: StoryArc = {
         id: uid(),
@@ -370,13 +437,13 @@ export function createMemoryRepository(): StoryRepository {
       }
       item.arcs.push(arc)
       touch(item)
-      return arc
+      return { ...arc, eventIds: [...arc.eventIds] }
     },
     async arcUpdate(projectId, arc) {
       const item = project(projectId)
       const index = item.arcs.findIndex((entry) => entry.id === arc.id)
       if (index < 0) throw notFound()
-      oneOf(arc.kind, DEFAULT_VOCAB.arcKinds, "UNKNOWN_KIND", "请选择一种故事线～")
+      oneOf(arc.kind, mergeVocab(item.vocabExtras).arcKinds, "UNKNOWN_KIND", "请选择一种故事线～")
       const next = { ...item.arcs[index], title: requireText(arc.title), kind: arc.kind, summary: arc.summary, updatedAt: now() }
       item.arcs[index] = next
       touch(item)
@@ -400,7 +467,7 @@ export function createMemoryRepository(): StoryRepository {
       arc.eventIds = [...eventIds]
       arc.updatedAt = now()
       touch(item)
-      return arc
+      return { ...arc, eventIds: [...arc.eventIds] }
     },
     async arcReorder(projectId, ids) {
       const item = project(projectId)
@@ -415,7 +482,7 @@ export function createMemoryRepository(): StoryRepository {
     async chapterList(projectId) {
       return [...project(projectId).chapters].sort((a, b) => a.sortOrder - b.sortOrder)
     },
-    async chapterCreate(projectId, title) {
+    async chapterCreate(projectId, title, storyDate) {
       const item = project(projectId)
       const stamp = now()
       const chapter: Chapter = {
@@ -424,6 +491,7 @@ export function createMemoryRepository(): StoryRepository {
         status: "构思中",
         summary: "",
         content: "",
+        storyDate: checkedDate(storyDate),
         sortOrder: nextSort(item.chapters),
         characterIds: [],
         eventIds: [],
@@ -438,10 +506,11 @@ export function createMemoryRepository(): StoryRepository {
       const item = project(projectId)
       const index = item.chapters.findIndex((entry) => entry.id === chapter.id)
       if (index < 0) throw notFound()
-      oneOf(chapter.status, DEFAULT_VOCAB.chapterStatus, "UNKNOWN_STATUS", "请选择一种状态～")
+      oneOf(chapter.status, mergeVocab(item.vocabExtras).chapterStatus, "UNKNOWN_STATUS", "请选择一种状态～")
       if (new Set(chapter.characterIds).size !== chapter.characterIds.length) throw validation("DUPLICATE_LINK", "人物已经在里面了~")
       if (new Set(chapter.eventIds).size !== chapter.eventIds.length) throw validation("DUPLICATE_LINK", "事件已经在里面了~")
-      const next = { ...chapter, title: requireText(chapter.title), updatedAt: now() }
+      const storyDate = checkedDate(chapter.storyDate, item.chapters[index].storyDate)
+      const next = { ...chapter, title: requireText(chapter.title), storyDate, updatedAt: now() }
       item.chapters[index] = next
       touch(item)
       return next
@@ -469,7 +538,7 @@ export function createMemoryRepository(): StoryRepository {
       if (!item.chapters.some((chapter) => chapter.id === chapterId)) throw notFound()
       return item.scenes.filter((scene) => scene.chapterId === chapterId).sort((a, b) => a.sortOrder - b.sortOrder)
     },
-    async sceneCreate(projectId, chapterId, title) {
+    async sceneCreate(projectId, chapterId, title, storyDate) {
       const item = project(projectId)
       if (!item.chapters.some((chapter) => chapter.id === chapterId)) throw notFound()
       const stamp = now()
@@ -479,6 +548,7 @@ export function createMemoryRepository(): StoryRepository {
         title: requireText(title),
         summary: "",
         storyTime: null,
+        storyDate: checkedDate(storyDate),
         sortOrder: nextSort(item.scenes.filter((entry) => entry.chapterId === chapterId)),
         createdAt: stamp,
         updatedAt: stamp,
@@ -491,7 +561,8 @@ export function createMemoryRepository(): StoryRepository {
       const item = project(projectId)
       const index = item.scenes.findIndex((entry) => entry.id === scene.id)
       if (index < 0) throw notFound()
-      const next = { ...scene, title: requireText(scene.title), storyTime: scene.storyTime?.trim() ? scene.storyTime : null, updatedAt: now() }
+      const storyDate = checkedDate(scene.storyDate, item.scenes[index].storyDate)
+      const next = { ...scene, title: requireText(scene.title), storyDate, storyTime: scene.storyTime?.trim() ? scene.storyTime : null, updatedAt: now() }
       item.scenes[index] = next
       touch(item)
       return next
@@ -577,36 +648,39 @@ export function createMemoryRepository(): StoryRepository {
     },
     async backupCreate(projectId) {
       const item = project(projectId)
-      const snapshotAt = now().replace(/[-:]/g, "")
-      // 将新的快照添加到列表的头部
-      item.snapshots.unshift({ snapshotAt, body: bodyOf(item) })
-      // 如果快照列表长度超过10，则删除最后一个快照
-      item.snapshots = item.snapshots.slice(0, 10)
-      // 持久化存储文件
-      persist()
-      return { snapshotAt, path: `memory://backups/${projectId}/${snapshotAt}.sqlite` }
+      const snapshotAt = nextSnapshotId(item)
+      const previous = appendSnapshot(item, snapshotAt, bodyOf(item))
+      try {
+        persist()
+      } catch (error) {
+        Object.assign(item, previous)
+        throw error
+      }
+      return { snapshotAt, path: `memory://backups/${projectId}` }
     },
     async backupList(projectId) {
       return project(projectId).snapshots.map((snapshot) => ({
         snapshotAt: snapshot.snapshotAt,
-        path: `memory://backups/${projectId}/${snapshot.snapshotAt}.sqlite`,
+        path: `memory://backups/${projectId}`,
       }))
     },
     async backupRestore(projectId, snapshotAt) {
       const item = project(projectId)
       const snapshot = item.snapshots.find((entry) => entry.snapshotAt === snapshotAt)
       if (!snapshot) throw new ApiError("BACKUP_ERROR", "恢复没有执行~")
-      // 生成一个安全的快照时间
-      const safety: Snapshot["snapshotAt"] = `before-${now().replace(/[-:]/g, "")}`
-      // 创建一个当前项目备份快照，并添加到列表的头部
-      item.snapshots.unshift({ 
-        snapshotAt: safety, 
-        body: bodyOf(item) 
-      })
-      // 应用快照内容到项目
-      applyBody(item, snapshot.body)
-      item.snapshots = item.snapshots.slice(0, 10)
-      touch(item)
+      // 先解出目标，避免第十份快照在写入恢复前备份时被轮转掉。
+      const target = readSnapshot(item, snapshot)
+      const before = bodyOf(item)
+      const previous = appendSnapshot(item, nextSnapshotId(item, "before-"), before)
+      // 恢复的是快照的副本。继续编辑不能污染原快照；底图触发配额错误也不能半恢复。
+      applyBody(item, target)
+      try {
+        touch(item)
+      } catch (error) {
+        Object.assign(item, previous)
+        applyBody(item, before)
+        throw error
+      }
       return item.summary
     },
   }
@@ -622,8 +696,9 @@ export function createMemoryRepository(): StoryRepository {
     if (sourceId === targetId) throw validation("SELF_RELATION", "不能把人物连向自己～")
     if (!item.characters.some((character) => character.id === sourceId)) throw notFound()  // 如果源人物不存在，则抛出错误
     if (!item.characters.some((character) => character.id === targetId)) throw notFound()  // 如果目标人物不存在，则抛出错误
-    oneOf(type, DEFAULT_VOCAB.relationTypes, "UNKNOWN_TYPE", "请选择一种关系类型～")
-    oneOf(span, DEFAULT_VOCAB.relationSpans, "UNKNOWN_STATUS", "选择一种关系持续时间～")
+    const vocab = mergeVocab(item.vocabExtras)
+    oneOf(type, vocab.relationTypes, "UNKNOWN_TYPE", "请选择一种关系类型～")
+    oneOf(span, vocab.relationSpans, "UNKNOWN_STATUS", "选择一种关系持续时间～")
   }
 }
 
@@ -656,6 +731,60 @@ function emptyProject(summary: ProjectSummary): StoredProject {
   }
 }
 
+type BlockRefs = Record<string, number | number[]>
+type StoredSnapshot = { snapshotAt: string } & ({ body: SnapshotBody } | { refs: BlockRefs })
+
+function nextSnapshotId(item: StoredProject, prefix = "") {
+  const base = prefix + now().replace(/[-:]/g, "")
+  const latest = item.snapshots.find(s => s.snapshotAt.startsWith(base))
+  if (!latest) return base
+  const n = Number(latest.snapshotAt.split("-s")[1] ?? 0)
+  return `${base}-s${String(n + 1).padStart(6, "0")}`
+}
+
+function blockAt(item: StoredProject, index: number) {
+  const value = item.snapshotBlocks?.[index]
+  if (typeof value !== "string") throw new ApiError("BACKUP_ERROR", "快照内容不完整。")
+  return value
+}
+
+function readSnapshot(item: StoredProject, snapshot: StoredSnapshot): SnapshotBody {
+  if ("body" in snapshot) return structuredClone(snapshot.body)
+  const read = (i: number) => JSON.parse(blockAt(item, i))
+  return Object.fromEntries(Object.entries(snapshot.refs).map(([key, ref]) =>
+    [key, Array.isArray(ref) ? ref.map(read) : read(ref)],
+  )) as SnapshotBody
+}
+
+// 预览版以章节、人物、底图等单条记录为块。重排引用时只保留仍在使用的块，
+// 不修改旧数组，保证 localStorage 写入失败后能连同索引一起回滚。
+function appendSnapshot(item: StoredProject, snapshotAt: string, body: SnapshotBody) {
+  const previous = { snapshots: item.snapshots, snapshotBlocks: item.snapshotBlocks }
+  const blocks = new Map<string, number>()
+  function intern(value: string) {
+    if (!blocks.has(value)) blocks.set(value, blocks.size)
+    return blocks.get(value)!
+  }
+  const encode = (value: unknown) => intern(JSON.stringify(value))
+  const remap = (i: number) => intern(blockAt(item, i))
+  const retained: StoredSnapshot[] = [{ snapshotAt, body }, ...item.snapshots.slice(0, 9)]
+  item.snapshots = retained.map(snapshot => {
+    const refs: BlockRefs = {}
+    if ("body" in snapshot) {
+      for (const [key, value] of Object.entries(snapshot.body)) {
+        if (value !== undefined) refs[key] = Array.isArray(value) ? value.map(encode) : encode(value)
+      }
+    } else {
+      for (const [key, value] of Object.entries(snapshot.refs)) {
+        refs[key] = Array.isArray(value) ? value.map(remap) : remap(value)
+      }
+    }
+    return { snapshotAt: snapshot.snapshotAt, refs }
+  })
+  item.snapshotBlocks = [...blocks.keys()]
+  return previous
+}
+
 /** 生成快照内容。
  * 
  * @param item - 项目。
@@ -663,20 +792,13 @@ function emptyProject(summary: ProjectSummary): StoredProject {
  * @returns 返回快照内容，包含人物列表、关系列表、事件列表、故事线列表、章节列表、场景列表、笔记列表和图谱布局。
 */
 function bodyOf(item: StoredProject): SnapshotBody {
-  return {
-    characters: structuredClone(item.characters),
-    relations: structuredClone(item.relations),
-    events: structuredClone(item.events),
-    arcs: structuredClone(item.arcs),
-    chapters: structuredClone(item.chapters),
-    scenes: structuredClone(item.scenes),
-    notes: structuredClone(item.notes),
-    layout: structuredClone(item.layout),
-    summary: { 
-      name: item.summary.name, 
-      description: item.summary.description 
-    },
+  // 关联列表可能来自 Vue Proxy，structuredClone 不能直接复制。与浏览器持久化共用 JSON 边界。
+  const { snapshots: _, snapshotBlocks: _blocks, summary, ...content } = item
+  const body: SnapshotBody = {
+    ...content, vocabExtras: item.vocabExtras ?? {},
+    summary: { name: summary.name, description: summary.description },
   }
+  return JSON.parse(JSON.stringify(body))
 }
 
 /** 应用快照内容到项目。无返回值。
@@ -684,6 +806,8 @@ function bodyOf(item: StoredProject): SnapshotBody {
  * @param body - 快照内容。
 */
 function applyBody(item: StoredProject, body: SnapshotBody) {
+  item.studio = body.studio ?? []
+  if (body.vocabExtras) item.vocabExtras = body.vocabExtras
   item.characters = body.characters
   item.relations = body.relations
   item.events = body.events

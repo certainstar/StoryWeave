@@ -3,12 +3,14 @@ import { VueFlow } from "@vue-flow/core"
 import type { EdgeMouseEvent, NodeDragEvent, NodeMouseEvent } from "@vue-flow/core"
 import "@vue-flow/core/dist/style.css"
 import PageHead from "../shell/PageHead.vue"
+import { useWorkspaceMenu } from "../shell/workspaceContextMenu"
 import CharacterNode from "./CharacterNode.vue"
 import GraphHud from "./GraphHud.vue"
 import GraphTypeFilterSelect from "./GraphTypeFilterSelect.vue"
 import { useGraphLayout } from "./useGraphLayout"
 
 const { store, typesInUse, visibleRelations, graphEmpty, nodes, edges, defaultEdgeOptions } = useGraphLayout()
+const menu = useWorkspaceMenu()
 
 function toggle(type: string, checked: boolean) {
   store.hiddenTypes = checked ? store.hiddenTypes.filter((item) => item !== type) : [...store.hiddenTypes, type]
@@ -24,6 +26,14 @@ function onNodeClick(payload: NodeMouseEvent) {
 
 function onEdgeClick(payload: EdgeMouseEvent) {
   store.select({ kind: "relation", id: payload.edge.id })
+}
+
+function onNodeMenu({ event, node }: NodeMouseEvent) {
+  if (event instanceof MouseEvent) menu.entity(event, "character", node.id)
+}
+
+function onEdgeMenu({ event, edge }: EdgeMouseEvent) {
+  if (event instanceof MouseEvent) menu.entity(event, "relation", edge.id)
 }
 
 function onDrag(payload: NodeDragEvent) {
@@ -51,6 +61,8 @@ function onDrag(payload: NodeDragEvent) {
       :nodes-focusable="true"
       @node-click="onNodeClick"
       @edge-click="onEdgeClick"
+      @node-context-menu="onNodeMenu"
+      @edge-context-menu="onEdgeMenu"
       @node-drag-stop="onDrag"
     >
       <template #node-character="props">
