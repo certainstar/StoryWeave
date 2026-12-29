@@ -1,6 +1,7 @@
 """Verify the contents of each Tauri installer before staging it for upload."""
 
 import hashlib
+import io
 import json
 import plistlib
 import shutil
@@ -140,13 +141,15 @@ def verify_and_stage(target, kind):
     staged = output / package.name
     shutil.copy2(package, staged)
     with staged.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    (output / "SHA256SUMS").write_text(
-        f"{digest}  {package.name}\n", encoding="utf-8", newline="\n"
-    )
+        digest = hashlib.sha256(stream.read()).hexdigest()
+    (output / "SHA256SUMS").write_bytes(f"{digest}  {package.name}\n".encode("utf-8"))
 
 
 if __name__ == "__main__":
+    # Windows CI may redirect output through CP1252, which cannot encode 墨织.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     target, primary, *secondary = sys.argv[1:]
     for bundle in [primary, *secondary]:
         verify_and_stage(target, bundle)
