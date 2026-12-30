@@ -26,6 +26,23 @@ fn format_info(format: &str) -> Result<(&'static str, &'static str), ApiError> {
     }
 }
 
+fn manuscript_bytes(body: &InvokeBody) -> Result<Vec<u8>, ApiError> {
+    match body {
+        InvokeBody::Raw(bytes) if !bytes.is_empty() => Ok(bytes.clone()),
+        // Tauri 回退到 postMessage 时会把 ArrayBuffer 序列化为 JSON 字节数组。
+        InvokeBody::Json(serde_json::Value::Array(values)) if !values.is_empty() => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(|| export_error("书稿内容格式无效，请重新导出。"))
+            })
+            .collect(),
+        _ => Err(export_error("未收到书稿内容，请重新导出。")),
+    }
+}
+
 fn save_new(path: &Path, extension: &str, bytes: &[u8]) -> Result<(), ApiError> {
     crate::package_io::save_export(path, extension, "书稿", bytes)
 }
@@ -44,10 +61,7 @@ pub async fn manuscript_export(
     };
     let project_id = header("x-project-id").to_owned();
     let (label, ext) = format_info(header("x-manuscript-format"))?;
-    let bytes = match request.body() {
-        InvokeBody::Raw(bytes) if !bytes.is_empty() => bytes.clone(),
-        _ => return Err(export_error("未收到书稿内容，请重新导出。")),
-    };
+    let bytes = manuscript_bytes(request.body())?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = window.state::<AppState>();
         state.check_owner(window.label(), &project_id)?;
@@ -84,6 +98,42 @@ pub async fn manuscript_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn raw_and_post_message_preserve_manuscript_bytes() {
+        for bytes in [
+            "书稿\n\n星辰 🌙".as_bytes(),
+            "# 书稿\n\n## 第 1 章".as_bytes(),
+            b"PK\x03\x04\x00\x80\xff",
+        ] {
+            let raw = InvokeBody::Raw(bytes.to_vec());
+            let json = InvokeBody::Json(json!(bytes));
+            assert_eq!(manuscript_bytes(&raw).unwrap(), bytes);
+            assert_eq!(manuscript_bytes(&json).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn rejects_empty_and_invalid_manuscript_payloads() {
+        assert!(manuscript_bytes(&InvokeBody::Raw(vec![])).is_err());
+        for value in [
+            json!([]),
+            json!(null),
+            json!("书稿"),
+            json!({"bytes": [65]}),
+            json!([65, "66"]),
+            json!([65, null]),
+            json!([65, true]),
+            json!([65, [66]]),
+            json!([65, 1.5]),
+            json!([65, -1]),
+            json!([65, 256]),
+        ] {
+            let err = manuscript_bytes(&InvokeBody::Json(value)).unwrap_err();
+            assert_eq!(err.code, "EXPORT_ERROR");
+        }
+    }
 
     #[test]
     fn manuscript_only_creates_new_files_of_the_chosen_format() {

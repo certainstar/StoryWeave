@@ -276,7 +276,10 @@ interface ProjectSummary {
 | `search_query` | `{ projectId, query }` | `SearchHit[]` |
 | `backup_create` | `{ projectId }` | `{ snapshotAt, path }` |
 | `backup_list` | `{ projectId }` | `{ snapshotAt, path }[]`，新的在前，最多 10 条 |
-| `backup_restore` | `{ projectId, snapshotAt }` | `ProjectSummary` |
+| `backup_preview` | `{ projectId, snapshotAt }` | `SnapshotComparison`，两版目录、保存时间、最近快照及变化 |
+| `backup_chapter` | `{ projectId, snapshotAt, token, chapterId }` | `{ current, target }`，正文为字符串，缺章为 `null`，空章为 `""` |
+| `backup_preview_close` | `{ projectId, token }` | `null`，释放对应预览 |
+| `backup_restore` | `{ projectId, snapshotAt, token? }` | `ProjectSummary` 外加 `beforeSnapshotAt` 和 `restoredAt` |
 
 ```ts
 interface SearchHit {
@@ -290,13 +293,17 @@ interface SearchHit {
 
 以上为 `search_query` 的返回范围。顶栏还会在前端过滤隐藏板块，合并设定标题、分类和正文（`world`）、地图标题和要素标签（`map`）、伏笔标题、说明和步骤备注（`thread`）的匹配结果。
 
-`snapshotAt` 是快照标识，可能含同秒序号或迁移后缀。恢复时原样传回，不要用本地化显示时间重建。快照包含整个项目库，不受 JSON 包大小限制。`backup_restore` 迁移暂存库，核对项目归属并逐行校验工作台资料和底图，使用临时安全副本保护替换过程。成功后不会把该临时副本加入快照列表。快照校验失败返回 `BACKUP_ERROR`，不属于 JSON 导入错误。
+`snapshotAt` 是快照标识，可能含 `before-` 前缀、同秒序号或迁移后缀。原样传回，不要用显示时间重建。快照包含整个项目库，不受 JSON 包大小限制。
+
+设置页先等待保存队列完成。只读[对比结果](../Frontend/src/domain/snapshot.ts)的 `current`、`target` 各含书名、`savedAt`（未知为 `null`）及章节目录和字数，不含正文或底图。`latestAt` 指向最近快照，`matchesLatest` 为 `null` 表示无法核对。`changes` 按板块列出从当前到目标的新增、移除、修改记录 ID。正文按章读取，退出时关闭预览。
+
+确认恢复时传回预览的 `token`（启动恢复可省略）。后端重新暂存并校验目标、项目归属和当前内容，变化时拒绝恢复。替换前先写入可回退的 `beforeSnapshotAt`，另用临时副本保护失败回滚。`restoredAt` 是操作时间，不覆盖恢复后的内容保存时间。快照校验失败返回 `BACKUP_ERROR`，不属于 JSON 导入错误。
 
 ## 书稿导出
 
 [前端](../Frontend/src/features/export/manuscript.ts)先等待 `flushPending()`，核对项目和所选章节，按 `sortOrder` 排序并保留原章号。仅编码书名、章节标题和正文。浏览器直接下载，桌面调用 [manuscript_export](../Frontend/src-tauri/src/manuscript.rs)：
 
-- 请求体是非空 `ArrayBuffer`，请求头 `x-project-id` 为项目 ID，`x-manuscript-format` 为 `txt`、`md` 或 `docx`。不传保存路径或章节 ID 数组。
+- 请求体是非空 `ArrayBuffer`，兼容 Tauri 回退通道生成的非空 JSON 字节数组（逐项校验 0–255 的整数）。请求头 `x-project-id` 为项目 ID，`x-manuscript-format` 为 `txt`、`md` 或 `docx`。不传保存路径或章节 ID 数组。
 - 原生对话框选址，写入前再次核对窗口归属，只创建与格式匹配的新文件。成功返回 `true`，取消返回 `false`，失败以 `ApiError` 拒绝请求。
 
 ## 桌面 JSON 项目包

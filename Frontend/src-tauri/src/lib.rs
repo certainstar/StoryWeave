@@ -113,6 +113,9 @@ pub fn run() {
             commands::search_query,
             commands::backup_create,
             commands::backup_list,
+            commands::backup_preview,
+            commands::backup_chapter,
+            commands::backup_preview_close,
             commands::backup_restore,
         ])
         .build(desktop_context())
@@ -151,6 +154,10 @@ fn project_windows_can_load_and_edit_studio_and_export_manuscripts() {
         "studio_put",
         "studio_delete",
         "manuscript_export",
+        "backup_preview",
+        "backup_chapter",
+        "backup_preview_close",
+        "backup_restore",
     ] {
         for label in ["main", "project-test"] {
             assert!(

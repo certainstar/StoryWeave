@@ -36,7 +36,8 @@ pub use notes::{create_note, delete_note, list_notes, reorder_notes, update_note
 pub use relations::{create_relation, delete_relation, list_relations, update_relation};
 pub use scenes::{create_scene, delete_scene, list_scenes, reorder_scenes, update_scene};
 pub use backup::{
-    backup_dir, backup_to, latest_snapshot, list_snapshots, project_dir, save_snapshot, stage_snapshot,
+    backup_dir, backup_to, latest_snapshot, list_snapshots, project_dir, save_before_restore,
+    save_snapshot, stage_snapshot,
 };
 #[cfg(test)]
 pub use projects::create_project;

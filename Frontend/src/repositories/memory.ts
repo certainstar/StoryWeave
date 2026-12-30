@@ -4,20 +4,24 @@ import type { StudioRow } from "../domain/studio"
 import {
   type Chapter,
   type Character,
-  type GraphLayout,
   type Note,
   type ProjectSummary,
   type Relation,
   type Scene,
   type StoryArc,
   type StoryEvent,
-  type Vocab,
 } from "../domain/types"
 import { ApiError, notFound, validation } from "./errors"
+import { compareSnapshots, describeVersion, type SnapshotBody } from "./memorySnapshot"
 import type { StoryRepository } from "./story"
 
 /** session存储键。 */
 const STORAGE_KEY = "storyweave.memory"
+const SNAPSHOT_LIMIT = 10
+
+function stalePreview() {
+  return validation("STALE_PREVIEW", "项目或快照已变化，请刷新对比后再恢复。")
+}
 
 function checkedDate(value?: string | null, current?: string | null) {
   if (value === undefined) return current ?? null
@@ -27,36 +31,11 @@ function checkedDate(value?: string | null, current?: string | null) {
   return date
 }
 
-/** 快照内容。 */
-interface SnapshotBody {
-  studio?: StudioRow[]
-  vocabExtras?: Partial<Vocab>
-  characters: Character[]  // 人物列表
-  relations: Relation[]  // 关系列表
-  events: StoryEvent[]  // 事件列表
-  arcs: StoryArc[]  // 故事线列表
-  chapters: Chapter[]  // 章节列表
-  scenes: Scene[]  // 场景列表
-  notes: Note[]  // 笔记列表
-  layout: GraphLayout  // 图谱布局
-  summary: Pick<ProjectSummary, "name" | "description">  // 项目摘要
-}
-
 /** 存储项目。 */
-interface StoredProject {
-  studio?: StudioRow[]
+interface StoredProject extends SnapshotBody {
   summary: ProjectSummary  // 项目摘要
-  characters: Character[]  // 人物列表
-  relations: Relation[]  // 关系列表
-  events: StoryEvent[]  // 事件列表
-  arcs: StoryArc[]  // 故事线列表
-  chapters: Chapter[]  // 章节列表
-  scenes: Scene[]  // 场景列表
-  notes: Note[]  // 笔记列表
-  layout: GraphLayout  // 图谱布局
   snapshots: StoredSnapshot[]
   snapshotBlocks?: string[]
-  vocabExtras?: Partial<Vocab>  // 项目自定义词表
 }
 
 /** 存储文件。 */
@@ -75,10 +54,16 @@ interface MemoryFile {
  * @returns 返回与 `StoryRepository` 相同的方法。失败时抛出同样的错误码。
  */
 export function createMemoryRepository(): StoryRepository {
-  const file = load() // 加载存储文件
+  const { file, raw } = load()
+  let persisted = raw
   /** 持久化存储文件。 */
-  const persist = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(file)) 
+  const persist = () => {
+    const data = JSON.stringify(file)
+    localStorage.setItem(STORAGE_KEY, data)
+    persisted = data
+  }
   window.addEventListener("pagehide", () => {  // 监听页面隐藏事件，设置为已隐藏
+    if (localStorage.getItem(STORAGE_KEY) !== persisted) return
     file.clean = true
     persist()
   })
@@ -89,13 +74,48 @@ export function createMemoryRepository(): StoryRepository {
     if (!found) throw notFound()  // 如果找不到则抛出错误
     return found
   }
-  /** 更新项目的时间戳。 */
-  const touch = (item: StoredProject) => {
+  // 令牌只在本仓库有效。用确切内容区分同秒编辑，正文和底图都不放进令牌。
+  const previews = new WeakMap<StoredProject, {
+    current: string
+    hasStorage: boolean
+    targets: Map<string, { token: string; version: string }>
+  }>()
+  function versions(item: StoredProject, snapshotAt: string, token?: string) {
+    const snapshot = item.snapshots.find(entry => entry.snapshotAt === snapshotAt)
+    if (!snapshot) throw new ApiError("BACKUP_ERROR", "找不到这份快照。")
+    const current = bodyOf(item)
+    const target = readSnapshot(item, snapshot)
+    if (token !== undefined) {
+      const preview = previews.get(item)
+      const selected = preview?.targets.get(snapshotAt)
+      const stored = localStorage.getItem(STORAGE_KEY)
+      if (!preview || !selected || selected.token !== token ||
+          preview.current !== JSON.stringify(current) || selected.version !== JSON.stringify(target) ||
+          ((stored != null || preview.hasStorage) && stored !== persisted)) {
+        throw stalePreview()
+      }
+    }
+    return { current, target }
+  }
+  /** 打开项目和创建快照不算保存内容；恢复沿用目标版本的保存时间。 */
+  const touch = (item: StoredProject, savedAt?: string | null) => {
     const stamp = now()
+    const previous = { updatedAt: item.summary.updatedAt, lastOpenedAt: item.summary.lastOpenedAt }
+    const previousSave = item.savedAt
+    const order = file.projects
+    item.savedAt = savedAt === undefined ? stamp : savedAt
     item.summary.updatedAt = stamp
     item.summary.lastOpenedAt = stamp
-    file.projects.sort((a, b) => b.summary.lastOpenedAt.localeCompare(a.summary.lastOpenedAt))  // 按最后打开时间排序
-    persist()
+    file.projects = [...order].sort((a, b) => b.summary.lastOpenedAt.localeCompare(a.summary.lastOpenedAt))
+    try {
+      persist()
+    } catch (error) {
+      file.projects = order
+      Object.assign(item.summary, previous)
+      item.savedAt = previousSave
+      throw error
+    }
+    previews.delete(item)
     return stamp
   }
   /** 确保文本不为空。 */
@@ -131,7 +151,8 @@ export function createMemoryRepository(): StoryRepository {
       }
       const recent = [...file.projects].sort((a, b) => b.summary.lastOpenedAt.localeCompare(a.summary.lastOpenedAt)).map((item) => item.summary)  // 按最后打开时间排序
       const first = recent[0]
-      const snapshot = first ? project(first.id).snapshots[0] : undefined  // 获取第一个项目的第一个快照，如果找不到则返回 undefined
+      const latest = first ? project(first.id).snapshots[0] : undefined
+      const snapshot = latest?.snapshotAt.startsWith("before-") ? undefined : latest
       const token = first && snapshot ? `${first.id}:${snapshot.snapshotAt}` : ""  // 如果第一个项目存在且有快照，则生成一个令牌
       const recovery = !previous && snapshot && token !== file.recoverySkip  // 如果上次退出不完整且有快照且令牌不等于恢复跳过令牌，则需要恢复
         ? { needed: true, projectId: first.id, snapshotAt: snapshot.snapshotAt }
@@ -183,10 +204,15 @@ export function createMemoryRepository(): StoryRepository {
               : category === "arc_kinds"
                 ? "arcKinds"
                 : "chapterStatus"
-      if (!item.vocabExtras) item.vocabExtras = {}
-      const prev = item.vocabExtras[key] ?? []
-      item.vocabExtras[key] = [trimmed, ...prev.filter((entry: string) => entry !== trimmed)]
-      persist()
+      const previous = item.vocabExtras
+      const prev = previous?.[key] ?? []
+      item.vocabExtras = { ...previous, [key]: [trimmed, ...prev.filter(entry => entry !== trimmed)] }
+      try {
+        touch(item)
+      } catch (error) {
+        item.vocabExtras = previous
+        throw error
+      }
       return mergeVocab(item.vocabExtras)
     },
     async projectList() {
@@ -656,6 +682,8 @@ export function createMemoryRepository(): StoryRepository {
         Object.assign(item, previous)
         throw error
       }
+      const dropped = previous.snapshots[SNAPSHOT_LIMIT - 1]
+      if (dropped) previews.get(item)?.targets.delete(dropped.snapshotAt)
       return { snapshotAt, path: `memory://backups/${projectId}` }
     },
     async backupList(projectId) {
@@ -664,24 +692,66 @@ export function createMemoryRepository(): StoryRepository {
         path: `memory://backups/${projectId}`,
       }))
     },
-    async backupRestore(projectId, snapshotAt) {
+    async backupPreview(projectId, snapshotAt) {
       const item = project(projectId)
-      const snapshot = item.snapshots.find((entry) => entry.snapshotAt === snapshotAt)
-      if (!snapshot) throw new ApiError("BACKUP_ERROR", "恢复没有执行~")
+      const { current, target } = versions(item, snapshotAt)
+      const latestAt = item.snapshots[0].snapshotAt
+      let latest: SnapshotBody | null = target
+      if (latestAt !== snapshotAt) {
+        try {
+          latest = readSnapshot(item, item.snapshots[0])
+        } catch {
+          latest = null // 最新快照损坏时仍可预览和恢复更早的版本。
+        }
+      }
+      const comparison = compareSnapshots(projectId, current, target, latest)
+      const version = JSON.stringify(current)
+      let preview = previews.get(item)
+      if (preview?.current !== version) {
+        preview = { current: version, hasStorage: localStorage.getItem(STORAGE_KEY) != null, targets: new Map() }
+        previews.set(item, preview)
+      }
+      const targetVersion = JSON.stringify(target)
+      const previous = preview.targets.get(snapshotAt)
+      const token = previous?.version === targetVersion ? previous.token : uid()
+      preview.targets.set(snapshotAt, { version: targetVersion, token })
+      return {
+        projectId, snapshotAt, token, latestAt, ...comparison,
+        current: describeVersion(current), target: describeVersion(target),
+      }
+    },
+    async backupChapter(projectId, snapshotAt, token, chapterId) {
+      if (!token) throw stalePreview()
+      const { current, target } = versions(project(projectId), snapshotAt, token)
+      const content = (body: SnapshotBody) => body.chapters.find(chapter => chapter.id === chapterId)?.content ?? null
+      return { current: content(current), target: content(target) }
+    },
+    async closeBackupPreview(projectId, token) {
+      const item = project(projectId)
+      const preview = previews.get(item)
+      if (!preview) return
+      for (const [stamp, entry] of preview.targets) {
+        if (entry.token === token) preview.targets.delete(stamp)
+      }
+      if (!preview.targets.size) previews.delete(item)
+    },
+    async backupRestore(projectId, snapshotAt, token) {
+      const item = project(projectId)
       // 先解出目标，避免第十份快照在写入恢复前备份时被轮转掉。
-      const target = readSnapshot(item, snapshot)
-      const before = bodyOf(item)
-      const previous = appendSnapshot(item, nextSnapshotId(item, "before-"), before)
-      // 恢复的是快照的副本。继续编辑不能污染原快照；底图触发配额错误也不能半恢复。
-      applyBody(item, target)
+      const { current, target } = versions(item, snapshotAt, token)
+      const beforeSnapshotAt = nextSnapshotId(item, "before-")
+      const restored = { ...item, summary: { ...item.summary } }
+      appendSnapshot(restored, beforeSnapshotAt, current)
+      applyBody(restored, target)
+      const previous = file.projects
+      file.projects = previous.map(entry => entry === item ? restored : entry)
       try {
-        touch(item)
+        const restoredAt = touch(restored, target.savedAt ?? null)
+        return { ...restored.summary, beforeSnapshotAt, restoredAt }
       } catch (error) {
-        Object.assign(item, previous)
-        applyBody(item, before)
+        file.projects = previous
         throw error
       }
-      return item.summary
     },
   }
 
@@ -711,6 +781,7 @@ export function createMemoryRepository(): StoryRepository {
 function emptyProject(summary: ProjectSummary): StoredProject {
   return {
     summary,
+    savedAt: summary.updatedAt,
     characters: [],
     relations: [],
     events: [],
@@ -735,11 +806,12 @@ type BlockRefs = Record<string, number | number[]>
 type StoredSnapshot = { snapshotAt: string } & ({ body: SnapshotBody } | { refs: BlockRefs })
 
 function nextSnapshotId(item: StoredProject, prefix = "") {
-  const base = prefix + now().replace(/[-:]/g, "")
-  const latest = item.snapshots.find(s => s.snapshotAt.startsWith(base))
-  if (!latest) return base
-  const n = Number(latest.snapshotAt.split("-s")[1] ?? 0)
-  return `${base}-s${String(n + 1).padStart(6, "0")}`
+  const base = now().replace(/[-:]/g, "")
+  const stamps = item.snapshots.map(entry => entry.snapshotAt.replace(/^before-/, ""))
+  const sameSecond = stamps.filter(stamp => stamp.startsWith(base))
+  if (!sameSecond.length) return prefix + base
+  const n = Math.max(...sameSecond.map(stamp => Number(/-s(\d+)$/.exec(stamp)?.[1] ?? 0)))
+  return `${prefix}${base}-s${String(n + 1).padStart(6, "0")}`
 }
 
 function blockAt(item: StoredProject, index: number) {
@@ -749,11 +821,18 @@ function blockAt(item: StoredProject, index: number) {
 }
 
 function readSnapshot(item: StoredProject, snapshot: StoredSnapshot): SnapshotBody {
-  if ("body" in snapshot) return structuredClone(snapshot.body)
-  const read = (i: number) => JSON.parse(blockAt(item, i))
-  return Object.fromEntries(Object.entries(snapshot.refs).map(([key, ref]) =>
-    [key, Array.isArray(ref) ? ref.map(read) : read(ref)],
-  )) as SnapshotBody
+  try {
+    const read = (i: number) => JSON.parse(blockAt(item, i))
+    const body = "body" in snapshot ? structuredClone(snapshot.body) :
+      Object.fromEntries(Object.entries(snapshot.refs).map(([key, ref]) =>
+        [key, Array.isArray(ref) ? ref.map(read) : read(ref)],
+      )) as SnapshotBody
+    if (body.summary && body.layout && [body.characters, body.relations, body.events, body.arcs,
+      body.chapters, body.scenes, body.notes].every(Array.isArray)) return body
+  } catch {
+    // 旧版内嵌快照和新版分块快照都可能损坏，不能用残缺内容替换当前项目。
+  }
+  throw new ApiError("BACKUP_ERROR", "快照内容不完整。")
 }
 
 // 预览版以章节、人物、底图等单条记录为块。重排引用时只保留仍在使用的块，
@@ -767,7 +846,7 @@ function appendSnapshot(item: StoredProject, snapshotAt: string, body: SnapshotB
   }
   const encode = (value: unknown) => intern(JSON.stringify(value))
   const remap = (i: number) => intern(blockAt(item, i))
-  const retained: StoredSnapshot[] = [{ snapshotAt, body }, ...item.snapshots.slice(0, 9)]
+  const retained: StoredSnapshot[] = [{ snapshotAt, body }, ...item.snapshots.slice(0, SNAPSHOT_LIMIT - 1)]
   item.snapshots = retained.map(snapshot => {
     const refs: BlockRefs = {}
     if ("body" in snapshot) {
@@ -807,7 +886,7 @@ function bodyOf(item: StoredProject): SnapshotBody {
 */
 function applyBody(item: StoredProject, body: SnapshotBody) {
   item.studio = body.studio ?? []
-  if (body.vocabExtras) item.vocabExtras = body.vocabExtras
+  item.vocabExtras = body.vocabExtras ?? {}
   item.characters = body.characters
   item.relations = body.relations
   item.events = body.events
@@ -861,15 +940,15 @@ function uid() {
  * @returns 返回加载后的存储文件，包含主题、是否已清理、恢复忽略、会话已读取和项目列表。
  * 如果存储文件不存在，或解析失败，则创建一个新的存储文件。
 */
-function load(): MemoryFile {
+function load(): { file: MemoryFile; raw: string | null } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return fresh()  // 如果存储文件不存在，则创建一个新的存储文件
+    if (!raw) return { file: fresh(), raw: null }
     const parsed = JSON.parse(raw) as MemoryFile
     parsed.sessionRead = false  // 设置会话已读取为 false
-    return parsed
+    return { file: parsed, raw }
   } catch {
-    return fresh()  // 如果解析失败，则创建一个新的存储文件
+    return { file: fresh(), raw: null }
   }
 }
 

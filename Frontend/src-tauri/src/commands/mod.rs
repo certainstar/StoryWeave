@@ -786,8 +786,51 @@ pub fn backup_create(state: WindowState<'_>, project_id: String) -> CommandResul
 /// * `project_id` - 项目 id。
 #[tauri::command(rename_all = "camelCase")]
 pub fn backup_list(state: WindowState<'_>, project_id: String) -> CommandResult<Vec<Snapshot>> {
-    CommandResult::from_result(state.app.check_owner(state.label, &project_id)
-        .and_then(|_| state.app.list_backups(&project_id)))
+    CommandResult::from_result(
+        state
+            .app
+            .check_owner(state.label, &project_id)
+            .and_then(|_| state.app.list_backups(&project_id)),
+    )
+}
+
+#[tauri::command(async, rename_all = "camelCase")]
+pub fn backup_preview(
+    state: WindowState<'_>,
+    project_id: String,
+    snapshot_at: String,
+) -> CommandResult<crate::state::preview::Comparison> {
+    CommandResult::from_result(
+        state
+            .app
+            .preview_backup(state.label, &project_id, &snapshot_at),
+    )
+}
+
+#[tauri::command(async, rename_all = "camelCase")]
+pub fn backup_chapter(
+    state: WindowState<'_>,
+    project_id: String,
+    snapshot_at: String,
+    token: String,
+    chapter_id: String,
+) -> CommandResult<crate::state::preview::ChapterPair> {
+    CommandResult::from_result(state.app.preview_chapter(
+        state.label,
+        &project_id,
+        &snapshot_at,
+        &token,
+        &chapter_id,
+    ))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub fn backup_preview_close(
+    state: WindowState<'_>,
+    project_id: String,
+    token: String,
+) -> CommandResult<()> {
+    CommandResult::from_result(state.app.close_preview(state.label, &project_id, &token))
 }
 
 /// 用快照替换项目库。失败时当前项目保持原样。
@@ -800,11 +843,12 @@ pub fn backup_restore(
     state: State<'_, AppState>,
     project_id: String,
     snapshot_at: String,
-) -> CommandResult<ProjectSummary> {
-    let result = state.restore_backup(window.label(), &project_id, &snapshot_at);
-    if let Ok(summary) = &result {
+    token: Option<String>,
+) -> CommandResult<crate::state::RestoreResult> {
+    let result = state.restore_checked(window.label(), &project_id, &snapshot_at, token.as_deref());
+    if let Ok(restored) = &result {
         if state.owner(&project_id).as_deref() == Some(window.label()) {
-            crate::windows::opened(&window, summary);
+            crate::windows::opened(&window, &restored.summary);
         } else {
             crate::windows::refresh(window.app_handle());
         }

@@ -1,13 +1,20 @@
-name: build
+# Frontend 构建工作流。
+name: frontend-build
 
+# 当 master 分支或 M0-branch 分支有新的提交时，且 Frontend 目录下的文件发生变化时，触发构建。
 on:
   push:
     branches:
       - master
       - M0-branch
+    # 仅当 Frontend 目录下的文件发生变化时，才构建。
+    paths:
+      - 'Frontend/**'
   pull_request:
+    # 仅当 master 分支有新的 PR 时，才构建。
     branches:
       - master
+  # 允许手动触发构建。
   workflow_dispatch:
 
 permissions:

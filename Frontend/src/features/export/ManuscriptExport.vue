@@ -172,6 +172,11 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .options label, .check, li label { min-height: 34px; }
 label:has(input:enabled), input:enabled { cursor: pointer; }
 input[type="radio"] { margin: 0; accent-color: var(--seal); }
+.filter:has(input[type="radio"]:focus-visible) {
+  outline: 2px solid var(--seal);
+  outline-offset: 2px;
+}
+.filter input[type="radio"]:focus-visible { outline: none; }
 input:indeterminate::after { content: ""; width: 8px; height: 2px; background: var(--seal); }
 .filter:has(:checked), label:has(input:enabled):hover {
   background: color-mix(in srgb, var(--seal) 7%, var(--sheet));

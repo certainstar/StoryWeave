@@ -79,6 +79,13 @@ fn packed_files(db: &Connection, dir: &Path) -> Result<Vec<Snapshot>, ApiError> 
     rows.collect::<Result<_, _>>().map_err(backup_err)
 }
 
+fn timestamp(snapshot: &Snapshot) -> &str {
+    snapshot
+        .snapshot_at
+        .strip_prefix("before-")
+        .unwrap_or(&snapshot.snapshot_at)
+}
+
 /// 列表只读。损坏的快照库不能阻止用户打开仍完好的项目或恢复旧版文件。
 pub fn list_snapshots(dir: &Path) -> Vec<Snapshot> {
     let mut files = legacy_files(dir).unwrap_or_default();
@@ -87,15 +94,17 @@ pub fn list_snapshots(dir: &Path) -> Vec<Snapshot> {
             files.extend(packed);
         }
     }
-    files.sort_by(|a, b| b.snapshot_at.cmp(&a.snapshot_at));
+    files.sort_by(|a, b| timestamp(b).cmp(timestamp(a)));
     files.truncate(KEEP);
     files
 }
 
 pub fn latest_snapshot(dir: &Path) -> Option<String> {
+    // 恢复前备份只用于主动撤回，不能在下次启动时建议用户撤销刚完成的恢复。
     list_snapshots(dir)
         .into_iter()
         .next()
+        .filter(|s| !s.snapshot_at.starts_with("before-"))
         .map(|s| s.snapshot_at)
 }
 
@@ -104,24 +113,41 @@ pub fn save_snapshot(
     dir: &Path,
     upgrade: Option<i64>,
 ) -> Result<Snapshot, ApiError> {
+    save(conn, dir, upgrade, false)
+}
+
+pub fn save_before_restore(conn: &Connection, dir: &Path) -> Result<Snapshot, ApiError> {
+    save(conn, dir, None, true)
+}
+
+fn save(
+    conn: &Connection,
+    dir: &Path,
+    upgrade: Option<i64>,
+    before: bool,
+) -> Result<Snapshot, ApiError> {
     fs::create_dir_all(dir).map_err(backup_err)?;
     let mut db = pack::open(dir, true)?;
     let tx = db.transaction().map_err(backup_err)?;
     let mut files = legacy_files(dir)?;
     files.extend(packed_files(&tx, dir)?);
-    files.sort_by(|a, b| b.snapshot_at.cmp(&a.snapshot_at));
+    files.sort_by(|a, b| timestamp(b).cmp(timestamp(a)));
     let base = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let stamp = if let Some(version) = upgrade {
         format!("{base}-pre-v{version}-{}", super::support::new_id())
-    } else if let Some(last) = files.iter().find(|s| s.snapshot_at.starts_with(&base)) {
-        let n = last
-            .snapshot_at
+    } else if let Some(last) = files.iter().find(|s| timestamp(s).starts_with(&base)) {
+        let n = timestamp(last)
             .strip_prefix(&format!("{base}-s"))
             .and_then(|n| n.parse::<u64>().ok())
             .unwrap_or(0);
         format!("{base}-s{:06}", n.saturating_add(1))
     } else {
         base
+    };
+    let stamp = if before {
+        format!("before-{stamp}")
+    } else {
+        stamp
     };
     pack::save(&tx, conn, &stamp)?;
     let path = dir.join(pack::FILE).display().to_string();

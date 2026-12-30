@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { createSaveQueue } from "./saveQueue"
 import { createStudio } from "./studio"
+import type { RestoreResult, SnapshotComparison } from "../domain/snapshot"
 import { KIND_VIEW, normalizeViews, readStudio, viewForKind, type StudioKind } from "../domain/studio"
 import { useFeedback } from "./feedback"
 import { migrateThemeId, THEME_IDS, THEME_LABEL } from "../domain/themes"
@@ -86,6 +87,10 @@ export const useWorkspace = defineStore("workspace", () => {
   const plugins = ref<PluginInfo[]>([])
   /** 快照列表。 */
   const snapshots = ref<Snapshot[]>([])
+  const lastRestore = ref<{
+    projectId: string; restoredAt: string; beforeSnapshotAt: string; snapshotAt: string
+    beforeSavedAt: string | null; targetSavedAt: string | null
+  }>()
   /** 当前选择的功能栏。 */
   const selection = ref<Selection>(null)
   /** 仅由用户成功创建时发出，目标工作区渲染后消费，不从项目数据推断。 */
@@ -312,7 +317,10 @@ export const useWorkspace = defineStore("workspace", () => {
       await refreshRecent()
       return requestOpen(id)
     })
-    if (restored) await router.push({ name: "overview", params: { id } })
+    if (restored) {
+      useFeedback().pushToast("已恢复快照，恢复前的版本已保留。", "success")
+      await router.push({ name: "overview", params: { id } })
+    }
   }
 
   /** 创建项目。 */
@@ -358,6 +366,7 @@ export const useWorkspace = defineStore("workspace", () => {
   }
 
   function resetProjectUi() {
+    lastRestore.value = undefined
     arcEventsBusy.value = []
     characterDraft.value = null
     createdTarget.value = null
@@ -990,23 +999,62 @@ export const useWorkspace = defineStore("workspace", () => {
 
   /** 创建备份。 */
   async function makeBackup() {
-    if (!(await flushPending())) return
-    const snapshot = await repo.backupCreate(projectId())
-    snapshots.value = await repo.backupList(projectId())
-    markSaved()
+    const id = projectId()
+    let snapshot: Snapshot | undefined
+    await serializeProjectChange(async () => {
+      if (id !== project.value?.id || !(await flushPending())) return false
+      snapshot = await repo.backupCreate(id)
+      snapshots.value = await repo.backupList(id)
+      return true
+    })
     return snapshot
   }
 
-  /** 恢复备份。 
-   * @param snapshotAt 备份时间。
-   * 
-   * @returns 无返回值。
-  */
-  async function restoreBackup(snapshotAt: string) {
+  async function previewBackup(snapshotAt: string) {
     const id = projectId()
-    const restored = await replaceProject(() => repo.backupRestore(id, snapshotAt))
-    if (restored) markSaved()
-    return restored
+    let preview: SnapshotComparison | undefined
+    await serializeProjectChange(async () => {
+      if (id !== project.value?.id || !await flushPending()) return false
+      preview = await repo.backupPreview(id, snapshotAt)
+      return true
+    })
+    if (!preview) throw new Error("当前改动尚未保存，请先保存后再预览。")
+    return preview
+  }
+
+  function previewChapter(preview: SnapshotComparison, chapterId: string) {
+    return repo.backupChapter(preview.projectId, preview.snapshotAt, preview.token, chapterId)
+  }
+
+  function closeBackupPreview(preview: SnapshotComparison) {
+    return repo.closeBackupPreview?.(preview.projectId, preview.token)
+  }
+
+  /** 在项目变更队列内复核归属，避免预览打开后意外替换另一本书。 */
+  async function restoreBackup(snapshotAt: string, preview?: SnapshotComparison) {
+    const id = projectId()
+    let result: RestoreResult | undefined
+    const restored = await replaceProject(async () => {
+      if (project.value?.id !== id || (preview && (preview.projectId !== id || preview.snapshotAt !== snapshotAt))) {
+        throw new Error("项目已切换，请重新预览。")
+      }
+      result = await repo.backupRestore(id, snapshotAt, preview?.token)
+      const { beforeSnapshotAt, restoredAt, ...summary } = result
+      return summary
+    }).catch(error => {
+      if (result) return false
+      throw error
+    })
+    if (!restored && result) throw new Error("快照已写入，但重新加载失败。请重新打开项目。")
+    if (!restored || !result) return false
+    if (preview) {
+      lastRestore.value = {
+        projectId: id, restoredAt: result.restoredAt, beforeSnapshotAt: result.beforeSnapshotAt,
+        snapshotAt, beforeSavedAt: preview.current.savedAt, targetSavedAt: preview.target.savedAt,
+      }
+    }
+    useFeedback().pushToast("已恢复快照，恢复前的版本已保留。", "success")
+    return true
   }
 
   /** 生成示例数据。 */
@@ -1144,6 +1192,7 @@ export const useWorkspace = defineStore("workspace", () => {
     layout,
     plugins,
     snapshots,
+    lastRestore,
     selection,
     createdTarget,
     inspectorRequest,
@@ -1209,6 +1258,9 @@ export const useWorkspace = defineStore("workspace", () => {
     ensureVocabLabel,
     refreshVocab,
     makeBackup,
+    previewBackup,
+    previewChapter,
+    closeBackupPreview,
     restoreBackup,
     seedSample,
     guardLeave,

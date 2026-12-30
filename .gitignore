@@ -19,3 +19,5 @@ Frontend/.browser-profile-*/
 
 .vite/
 Frontend/.vite/
+
+.pnpm-store/

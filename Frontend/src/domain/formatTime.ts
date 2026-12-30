@@ -26,16 +26,30 @@ export function formatRelativeZh(date: Date, now = new Date()): string {
   return formatLocalDateTime(date)
 }
 
+export function savedTime(raw: string | null) {
+  const date = raw && parseSnapshotAt(raw)
+  return date ? formatLocalDateTime(date) : "未记录"
+}
+
+/** 在对比和恢复回执里也保留同秒序号，不能仅用秒级时间区分版本。 */
+export function snapshotReference(raw: string) {
+  return `${formatSnapshotDisplay(raw).primary} · ${snapshotLabel(raw)}`
+}
+
+function snapshotLabel(raw: string) {
+  const upgrade = /-pre-v(\d+)-/i.exec(raw)
+  const sequence = /-s(\d+)$/i.exec(raw)
+  const kind = upgrade ? `升级至 v${upgrade[1]} 前` : raw.startsWith("before-") ? "恢复前备份" : "项目快照"
+  return sequence ? `${kind} · 同秒第 ${Number(sequence[1]) + 1} 份` : kind
+}
+
 export function formatSnapshotDisplay(raw: string, now = new Date()) {
   const date = parseSnapshotAt(raw)
   const primary = date ? formatLocalDateTime(date) : "时间未知"
   const relative = date && date <= now ? formatRelativeZh(date, now) : ""
-  const upgrade = /-pre-v(\d+)-/i.exec(raw)
-  const sequence = /-s(\d+)$/i.exec(raw)
-  const kind = upgrade ? `升级至 v${upgrade[1]} 前` : raw.startsWith("before-") ? "恢复前备份" : "项目快照"
   return {
     primary,
     datetime: date?.toISOString(),
-    secondary: [kind, sequence && `同秒第 ${Number(sequence[1]) + 1} 份`, relative !== primary && relative].filter(Boolean).join(" · "),
+    secondary: [snapshotLabel(raw), relative !== primary && relative].filter(Boolean).join(" · "),
   }
 }

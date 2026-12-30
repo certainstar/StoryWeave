@@ -10,9 +10,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
+pub(crate) mod preview;
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreResult {
+    #[serde(flatten)]
+    pub summary: ProjectSummary,
+    pub before_snapshot_at: String,
+    pub restored_at: String,
+}
+
 struct OpenProject {
     label: String,
     conn: Mutex<Connection>,
+    preview: Mutex<Option<preview::Reader>>,
 }
 
 #[derive(Default)]
@@ -151,6 +163,7 @@ impl AppState {
             OpenProject {
                 label: label.into(),
                 conn: Mutex::new(conn),
+                preview: Mutex::new(None),
             },
         );
         Ok(None)
@@ -265,13 +278,24 @@ impl AppState {
         Ok(db::list_snapshots(&dir))
     }
 
-    /// 恢复本窗口的项目，或在启动时恢复无人持有的项目；不改变任何窗口的归属。
+    #[cfg(test)]
     pub fn restore_backup(
         &self,
         label: &str,
         project_id: &str,
         snapshot_at: &str,
-    ) -> Result<ProjectSummary, ApiError> {
+    ) -> Result<RestoreResult, ApiError> {
+        self.restore_checked(label, project_id, snapshot_at, None)
+    }
+
+    /// 恢复本窗口的项目，或在启动时恢复无人持有的项目；不改变任何窗口的归属。
+    pub fn restore_checked(
+        &self,
+        label: &str,
+        project_id: &str,
+        snapshot_at: &str,
+        token: Option<&str>,
+    ) -> Result<RestoreResult, ApiError> {
         let projects = self.projects.read().map_err(|_| ApiError::storage())?;
         projects.check_available(label, project_id)?;
         let mut conn = projects
@@ -291,16 +315,8 @@ impl AppState {
             db::get_project(&app, project_id)?
         };
         let dir = db::backup_dir(&self.data_dir, project_id);
-        let staged = db::stage_snapshot(&dir, snapshot_at)?;
-        verify_project(&staged, project_id)?;
-        db::migrate(&staged).map_err(|_| ApiError::backup())?;
-        let check: String = staged
-            .query_row("PRAGMA quick_check", [], |r| r.get(0))
-            .map_err(|_| ApiError::backup())?;
-        if check != "ok" {
-            return Err(ApiError::backup());
-        }
-        db::studio::validate_snapshot(&staged).map_err(|_| ApiError::backup())?;
+        // 必须先取出目标：恢复前版本加入第十个槽位时，目标本身可能正好过期。
+        let staged = preview::stage(&dir, project_id, snapshot_at)?;
         let (name, description, updated): (String, String, String) = staged
             .query_row(
                 "SELECT name, description, updated_at FROM project_meta WHERE id = ?1",
@@ -312,13 +328,26 @@ impl AppState {
         let current = if let Some(current) = conn.as_deref_mut() {
             current
         } else {
+            if token.is_some() || !Path::new(&summary.path).is_file() {
+                return Err(ApiError::backup());
+            }
             unopened = db::connect(Path::new(&summary.path))?;
             &mut unopened
         };
+        verify_project(current, project_id)?;
+        if let Some(expected) = token {
+            preview::verify_token(project_id, snapshot_at, current, &staged, expected)?;
+        }
         let safety = dir.join(format!("before-{}.tmp", ulid::Ulid::new()));
         let mut keep_safety = false;
         let result = (|| {
             db::backup_to(current, &safety)?;
+            let before = db::save_before_restore(current, &dir).map_err(|_| {
+                ApiError::validation(
+                    "BACKUP_BEFORE_RESTORE",
+                    "未能保存恢复前快照，已停止恢复。请检查磁盘空间和写入权限。",
+                )
+            })?;
             let app = self.app.lock().map_err(|_| ApiError::storage())?;
             let tx = app
                 .unchecked_transaction()
@@ -344,7 +373,16 @@ impl AppState {
                 keep_safety = false;
                 return Err(ApiError::storage());
             }
-            Ok(summary)
+            if let Some(project) = projects.open.get(project_id) {
+                if let Ok(mut preview) = project.preview.lock() {
+                    *preview = None;
+                }
+            }
+            Ok(RestoreResult {
+                summary,
+                before_snapshot_at: before.snapshot_at,
+                restored_at: chrono::Utc::now().to_rfc3339(),
+            })
         })();
         if !keep_safety {
             let _ = fs::remove_file(safety);

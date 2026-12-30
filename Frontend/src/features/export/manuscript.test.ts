@@ -1,6 +1,10 @@
+import { invoke } from "@tauri-apps/api/core"
 import JSZip from "jszip"
 import { describe, expect, it, vi } from "vitest"
 import { encodeManuscript, exportManuscript, orderedChapters, type ManuscriptFile } from "./manuscript"
+import { saveManuscript } from "./saveManuscript"
+
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: vi.fn() }))
 
 function workspace() {
   return {
@@ -15,6 +19,21 @@ function workspace() {
 }
 
 describe("书稿导出", () => {
+  it.each(["txt", "md", "docx"] as const)("桌面端原样传输 %s 二进制书稿和项目、格式请求头", async format => {
+    const source = workspace()
+    const bytes = await encodeManuscript(format, source.project.name, orderedChapters(source.chapters))
+    const ipc = vi.mocked(invoke).mockClear().mockResolvedValueOnce(true)
+    const file = { projectId: source.project.id, title: source.project.name, format, bytes }
+    expect(await saveManuscript(file)).toBe(true)
+    expect(ipc).toHaveBeenCalledTimes(1)
+    const [command, body, options] = ipc.mock.calls[0]
+    expect(command).toBe("manuscript_export")
+    expect(body).toBeInstanceOf(ArrayBuffer)
+    expect(body).toBe(bytes)
+    expect(bytes.byteLength).toBeGreaterThan(0)
+    expect(options?.headers).toEqual({ "x-project-id": source.project.id, "x-manuscript-format": format })
+  })
+
   it("按保存后的章序而非点击顺序导出 UTF-8 原文，保留章号且不附加项目资料", async () => {
     const source = workspace()
     source.flushPending.mockImplementation(async () => {

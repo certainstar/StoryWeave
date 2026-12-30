@@ -216,6 +216,116 @@ fn snapshots_validate_project_identity_and_preserve_other_windows() {
 }
 
 #[test]
+fn preview_is_read_only_window_scoped_and_rechecked_before_restore() {
+    let root = Workspace::new();
+    let state = root.start();
+    let id = create(&state);
+    state.claim("editor", &id).unwrap();
+    state
+        .with_project(&id, |db| {
+            db.execute_batch(
+                "INSERT INTO chapters(id,title,content,sort_order,created_at,updated_at)
+            VALUES ('a','起','旧 稿',1,'',''), ('b','承','',2,'','');",
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let stamp = state.create_backup(&id).unwrap().snapshot_at;
+    state
+        .with_project(&id, |db| {
+            db.execute_batch(
+                "UPDATE chapters SET content='后来',sort_order=3 WHERE id='a';
+                          DELETE FROM chapters WHERE id='b';",
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    write(&state, &id, "批注");
+    assert!(state.preview_backup("other", &id, &stamp).is_err());
+    let preview = state.preview_backup("editor", &id, &stamp).unwrap();
+    let dto = serde_json::to_value(&preview).unwrap();
+    assert_eq!(dto["matchesLatest"], false);
+    assert!(dto["current"]["savedAt"].is_string());
+    assert_eq!(dto["target"]["chapters"][0]["words"], 2);
+    assert!(!dto.to_string().contains("旧 稿"));
+    assert_eq!(dto["changes"]["chapters"]["modified"][0], "a");
+    assert_eq!(dto["changes"]["chapters"]["added"][0], "b");
+    assert_eq!(
+        dto["changes"]["notes"]["removed"].as_array().unwrap().len(),
+        1
+    );
+    let read = |chapter| state.preview_chapter("editor", &id, &stamp, &preview.token, chapter);
+    let pair = read("a").unwrap();
+    assert_eq!(pair.current.as_deref(), Some("后来"));
+    assert_eq!(pair.target.as_deref(), Some("旧 稿"));
+    let blank = read("b").unwrap();
+    assert_eq!(blank.current, None);
+    assert_eq!(blank.target.as_deref(), Some(""));
+    assert_eq!(state.list_backups(&id).unwrap().len(), 1);
+    write(&state, &id, "预览后修改");
+    assert!(read("a").is_err());
+    assert!(state
+        .restore_checked("editor", &id, &stamp, Some(&preview.token))
+        .is_err());
+    assert_eq!(state.list_backups(&id).unwrap().len(), 1);
+    assert_eq!(titles(&state, &id).len(), 2);
+    let current = state.preview_backup("editor", &id, &stamp).unwrap();
+    state.close_preview("editor", &id, &current.token).unwrap();
+    assert!(state
+        .preview_chapter("editor", &id, &stamp, &current.token, "a")
+        .is_err());
+    let restored = state
+        .restore_checked("editor", &id, &stamp, Some(&current.token))
+        .unwrap();
+    let undo = state
+        .preview_backup("editor", &id, &restored.before_snapshot_at)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(undo).unwrap()["current"]["savedAt"],
+        dto["target"]["savedAt"]
+    );
+}
+
+#[test]
+fn legacy_preview_keeps_unknown_save_time_and_rejects_replaced_file() {
+    let root = Workspace::new();
+    let state = root.start();
+    let id = create(&state);
+    state.claim("editor", &id).unwrap();
+    let stamp = "20250101T100000Z";
+    let path = db::backup_dir(&root.0, &id).join(format!("{stamp}.sqlite"));
+    state
+        .with_project(&id, |conn| db::backup_to(conn, &path))
+        .unwrap();
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "DROP TABLE content_clock; DELETE FROM schema_migrations WHERE version=5;",
+        )
+        .unwrap();
+    }
+    let preview = state.preview_backup("editor", &id, stamp).unwrap();
+    let data = serde_json::to_value(&preview).unwrap();
+    assert!(data["target"]["savedAt"].is_null());
+    assert_eq!(state.list_backups(&id).unwrap().len(), 1);
+    // 暂存库迁移不回写旧文件。即使时间标识相同，换掉内容也不能沿用确认。
+    let old = Connection::open(&path).unwrap();
+    assert!(old.prepare("SELECT * FROM content_clock").is_err());
+    old.execute_batch(
+        "DROP TRIGGER clock_project_meta_UPDATE; UPDATE project_meta SET name='另一版';",
+    )
+    .unwrap();
+    drop(old);
+    let failure = state
+        .restore_checked("editor", &id, stamp, Some(&preview.token))
+        .unwrap_err();
+    assert_eq!(failure.reason, Some("STALE_PREVIEW"));
+    assert_eq!(state.list_backups(&id).unwrap().len(), 1);
+}
+
+#[test]
 fn incremental_snapshots_share_blocks_and_survive_pruning_and_corruption() {
     let root = Workspace::new();
     let state = root.start();
@@ -246,6 +356,10 @@ fn incremental_snapshots_share_blocks_and_survive_pruning_and_corruption() {
         .unwrap()
     };
     let initial = counts();
+    let legacy = state
+        .preview_backup("editor", &id, "20200101T000000Z")
+        .unwrap();
+    assert_eq!(serde_json::to_value(legacy).unwrap()["matchesLatest"], true);
     state.create_backup(&id).unwrap();
     assert_eq!(counts(), initial);
     write(&state, &id, "改动");
@@ -277,12 +391,19 @@ fn incremental_snapshots_share_blocks_and_survive_pruning_and_corruption() {
         .unwrap(),
         0
     );
-    state
-        .restore_backup("editor", &id, &snapshots[9].snapshot_at)
+    let oldest = &snapshots[9].snapshot_at;
+    let preview = state.preview_backup("editor", &id, oldest).unwrap();
+    let restored = state
+        .restore_checked("editor", &id, oldest, Some(&preview.token))
         .unwrap();
     assert_eq!(titles(&state, &id).len(), 3);
+    let after = state.list_backups(&id).unwrap();
+    assert_eq!(after.len(), 10);
+    assert_eq!(after[0].snapshot_at, restored.before_snapshot_at);
+    assert!(after[0].snapshot_at.starts_with("before-"));
+    assert!(db::latest_snapshot(&dir).is_none());
     state
-        .restore_backup("editor", &id, &snapshots[0].snapshot_at)
+        .restore_backup("editor", &id, &restored.before_snapshot_at)
         .unwrap();
     assert_eq!(titles(&state, &id).len(), 12);
     pack.execute(
@@ -291,7 +412,7 @@ fn incremental_snapshots_share_blocks_and_survive_pruning_and_corruption() {
     )
     .unwrap();
     assert!(state
-        .restore_backup("editor", &id, &snapshots[9].snapshot_at)
+        .restore_backup("editor", &id, &snapshots[0].snapshot_at)
         .is_err());
     assert_eq!(titles(&state, &id).len(), 12);
 }
@@ -326,6 +447,12 @@ fn failed_snapshot_commit_preserves_existing_versions_and_wal_content() {
     assert_eq!(state.create_backup(&id).unwrap_err().code, "BACKUP_ERROR");
     assert_eq!(blocks(), original);
     assert_eq!(state.list_backups(&id).unwrap().len(), 1);
+    assert!(state
+        .restore_backup("editor", &id, &first.snapshot_at)
+        .is_err());
+    assert_eq!(titles(&state, &id).len(), 2);
+    assert_eq!(state.list_backups(&id).unwrap().len(), 1);
+    pack.execute_batch("DROP TRIGGER fail_snapshot").unwrap();
     state
         .restore_backup("editor", &id, &first.snapshot_at)
         .unwrap();

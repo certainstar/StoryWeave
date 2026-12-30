@@ -196,6 +196,10 @@ export function createInvokeRepository(): StoryRepository {
     search: (projectId, query) => call<SearchHit[]>("search_query", { projectId, query }),
     backupCreate: (projectId) => call<Snapshot>("backup_create", { projectId }),
     backupList: (projectId) => call("backup_list", { projectId }),
-    backupRestore: (projectId, snapshotAt) => call("backup_restore", { projectId, snapshotAt }),
+    backupPreview: (projectId, snapshotAt) => call("backup_preview", { projectId, snapshotAt }),
+    backupChapter: (projectId, snapshotAt, token, chapterId) =>
+      call("backup_chapter", { projectId, snapshotAt, token, chapterId }),
+    closeBackupPreview: (projectId, token) => call("backup_preview_close", { projectId, token }),
+    backupRestore: (projectId, snapshotAt, token) => call("backup_restore", { projectId, snapshotAt, token }),
   }
 }

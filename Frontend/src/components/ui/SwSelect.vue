@@ -15,6 +15,8 @@ const props = withDefaults(
     disabled?: boolean
     placeholder?: string
     ariaLabel?: string
+    // 原生模态对话框之外的内容会被屏蔽，菜单须挂载到对话框内部。
+    menuTarget?: HTMLElement
   }>(),
   { placeholder: "请选择", disabled: false },
 )
@@ -106,7 +108,7 @@ function onKey(event: KeyboardEvent) {
       <small v-if="selected?.detail">{{ selected.detail }}</small>
       <AppIcon name="chevron-down" :size="16" class="sw-select-chevron" />
     </button>
-    <Teleport to="body">
+    <Teleport :to="menuTarget ?? 'body'">
       <ul v-if="open" :id="listId" ref="menu" class="sw-select-menu is-compact"
         role="listbox" :aria-label="ariaLabel" @mousedown.prevent>
         <li v-for="(item, index) in items" :id="`${listId}-opt-${index}`" :key="item.value"

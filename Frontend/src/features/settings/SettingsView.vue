@@ -141,11 +141,7 @@ async function confirmDeleteProject() {
         </label>
       </div>
       <div v-show="active === 'snapshots'" class="settings-panel-wrap">
-        <SettingsSnapshotPanel
-          :snapshots="store.snapshots"
-          @backup="store.makeBackup()"
-          @restore="(at) => store.restoreBackup(at)"
-        />
+        <SettingsSnapshotPanel v-if="active === 'snapshots'" />
       </div>
       <div v-show="active === 'shortcuts'" class="settings-panel-wrap">
         <SettingsShortcutsPanel />

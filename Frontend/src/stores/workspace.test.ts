@@ -162,6 +162,46 @@ it("编辑章节关联后可做快照，恢复后再次编辑不会改动快照�
   expect(store.chapters[0].content).toBe("原文")
 })
 
+it("预览先保存正文，确认时拒绝过期内容，只在恢复并重载后展示两版回执", async () => {
+  await store.createChapter()
+  const chapter = store.chapters[0]
+  chapter.content = "第一稿"
+  store.scheduleChapter(chapter.id)
+  const { snapshotAt } = (await store.makeBackup())!
+  vi.advanceTimersByTime(1000)
+  chapter.content = "第二稿"
+  store.scheduleChapter(chapter.id)
+  const preview = await store.previewBackup(snapshotAt)
+  expect(await store.previewChapter(preview, chapter.id)).toEqual({ current: "第二稿", target: "第一稿" })
+  expect(store.snapshots).toHaveLength(1)
+  chapter.content = "第三稿"
+  store.scheduleChapter(chapter.id)
+  await expect(store.restoreBackup(snapshotAt, preview)).rejects.toThrow()
+  expect(store.lastRestore).toBeUndefined()
+  expect(store.chapters[0].content).toBe("第三稿")
+  const updated = await store.previewBackup(snapshotAt)
+  expect(updated.current.savedAt).not.toBe(updated.target.savedAt)
+  expect(await store.restoreBackup(snapshotAt, updated)).toBe(true)
+  expect(store.lastRestore).toMatchObject({
+    beforeSnapshotAt: store.snapshots[0].snapshotAt, snapshotAt,
+    beforeSavedAt: updated.current.savedAt, targetSavedAt: updated.target.savedAt,
+  })
+  expect(useFeedback().toasts.at(-1)?.tone).toBe("success")
+  expect(store.chapters[0].content).toBe("第一稿")
+  await store.loadProject(second.id)
+  expect(store.lastRestore).toBeUndefined()
+  await expect(store.restoreBackup(snapshotAt, updated)).rejects.toThrow("项目已切换")
+})
+
+it("快照已替换但重载失败时不提示成功", async () => {
+  const { snapshotAt } = (await store.makeBackup())!
+  const preview = await store.previewBackup(snapshotAt)
+  vi.spyOn(repo, "chapterList").mockRejectedValueOnce(failure)
+  await expect(store.restoreBackup(snapshotAt, preview)).rejects.toThrow("重新加载失败")
+  expect(store.lastRestore).toBeUndefined()
+  expect(useFeedback().toasts.some(item => item.tone === "success")).toBe(false)
+})
+
 it("浏览器同秒快照去重、轮转后仍可重新载入最早保留的版本", async () => {
   const chapter = await repo.chapterCreate(first.id, "不改的章节")
   const marker = "山海之间".repeat(1024)

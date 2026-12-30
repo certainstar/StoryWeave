@@ -2,6 +2,7 @@
 import { computed, ref, useTemplateRef, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import AppIcon from "../../components/ui/AppIcon.vue"
+import { useWorkspace } from "../../stores/workspace"
 
 export type SettingsSectionId =
   | "theme"
@@ -25,6 +26,7 @@ const props = defineProps<{ sections: Section[] }>()
 
 const route = useRoute()
 const router = useRouter()
+const store = useWorkspace()
 const query = ref("")
 const active = computed(() => props.sections.find(item => item.id === route.query.section)?.id ?? "theme")
 const stage = useTemplateRef("stage")
@@ -43,6 +45,10 @@ const filtered = computed(() => {
   )
 })
 
+function back() {
+  void router.push({ name: "overview", params: { id: store.project?.id } })
+}
+
 function pick(id: SettingsSectionId) {
   void router.replace({ query: { ...route.query, section: id } })
 }
@@ -51,21 +57,28 @@ function pick(id: SettingsSectionId) {
 <template>
   <div class="settings-layout">
     <aside class="settings-rail" aria-label="设置分类">
-      <div class="settings-rail-head" aria-hidden="true">
-        <AppIcon name="settings" :size="20" />
+      <div class="settings-rail-heading">
+        <h1 class="settings-rail-title">
+          <span class="settings-rail-emblem"><AppIcon name="settings" :size="19" /></span>
+          设置
+        </h1>
+        <button class="settings-back-btn" type="button" @click="back">
+          <AppIcon name="chevron-left" :size="16" />
+          返回工作台
+        </button>
       </div>
-      <label class="settings-search-label" for="settings-search">搜索设置</label>
-      <div class="settings-search-wrap">
-        <AppIcon name="search" :size="16" class="settings-search-icon" />
+      <label class="settings-search-wrap">
+        <AppIcon name="search" :size="17" class="settings-search-icon" />
         <input
           id="settings-search"
           v-model="query"
           class="settings-search"
           type="search"
+          aria-label="搜索设置"
           placeholder="搜索设置…"
           autocomplete="off"
         >
-      </div>
+      </label>
       <nav class="settings-rail-list">
         <button
           v-for="item in filtered"

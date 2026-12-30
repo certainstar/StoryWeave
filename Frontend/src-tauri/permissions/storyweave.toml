@@ -68,5 +68,8 @@ commands.allow = [
   "search_query",
   "backup_create",
   "backup_list",
+  "backup_preview",
+  "backup_chapter",
+  "backup_preview_close",
   "backup_restore",
 ]

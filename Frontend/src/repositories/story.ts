@@ -19,6 +19,7 @@ import type {
   Vocab,
 } from "../domain/types"
 import type { StudioRow } from "../domain/studio"
+import type { RestoreResult, SnapshotChapter, SnapshotComparison } from "../domain/snapshot"
 
 /**
  * 页面使用的项目库。桌面版走 Tauri 命令，浏览器里预览时走内存实现。
@@ -434,6 +435,9 @@ export interface StoryRepository {
    * @returns 返回快照列表。
   */
   backupList(projectId: string): Promise<Snapshot[]>
+  backupPreview(projectId: string, snapshotAt: string): Promise<SnapshotComparison>
+  backupChapter(projectId: string, snapshotAt: string, token: string, chapterId: string): Promise<SnapshotChapter>
+  closeBackupPreview?(projectId: string, token: string): Promise<void>
 
   /**
    * 用快照替换项目库。
@@ -443,5 +447,5 @@ export interface StoryRepository {
    *
    * @returns 返回保存后的项目。
   */
-  backupRestore(projectId: string, snapshotAt: string): Promise<ProjectSummary>
+  backupRestore(projectId: string, snapshotAt: string, token?: string): Promise<RestoreResult>
 }

@@ -230,6 +230,41 @@ fn migrate_transaction(conn: &Connection, version: i64) -> Result<(), ApiError> 
         )
         .map_err(migration)?;
     }
+    // 仅记录业务表写入，不能把打开项目、重建旧快照或结构迁移当作作者保存。
+    // 旧库初始化后 saved_at 仍为 NULL；触发器与内容在同一事务提交或回滚。
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS content_clock (
+            id INTEGER PRIMARY KEY CHECK (id=1), saved_at TEXT, revision INTEGER NOT NULL
+         );
+         INSERT OR IGNORE INTO content_clock VALUES (1,NULL,0);",
+    )
+    .map_err(migration)?;
+    for table in [
+        "project_meta",
+        "project_vocab",
+        "characters",
+        "relations",
+        "events",
+        "event_participants",
+        "story_arcs",
+        "arc_events",
+        "chapters",
+        "chapter_characters",
+        "chapter_events",
+        "scenes",
+        "notes",
+        "graph_layouts",
+        "studio",
+    ] {
+        for action in ["INSERT", "UPDATE", "DELETE"] {
+            conn.execute_batch(&format!(
+                "CREATE TRIGGER IF NOT EXISTS clock_{table}_{action} AFTER {action} ON {table}
+                 BEGIN UPDATE content_clock SET saved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                       revision=revision+1 WHERE id=1; END;"
+            ))
+            .map_err(migration)?;
+        }
+    }
     tx.commit().map_err(migration)
 }
 
