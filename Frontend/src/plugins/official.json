@@ -1,0 +1,45 @@
+[
+  {
+    "apiVersion": 1,
+    "id": "storyweave.manuscript-tidy",
+    "name": "稿件整洁",
+    "version": "1.0.0",
+    "description": "清理行尾空白，把连续空行缩成一行。",
+    "kind": "pipeline",
+    "commands": [{
+      "id": "tidy",
+      "title": "清理空白",
+      "scopes": ["selection", "chapter"],
+      "steps": [{"module": "trim-line-ends"}, {"module": "collapse-blank-lines"}]
+    }]
+  },
+  {
+    "apiVersion": 1,
+    "id": "storyweave.chinese-punctuation",
+    "name": "中文标点校订",
+    "version": "1.0.0",
+    "description": "检查紧邻汉字的半角逗号、分号、问号和感叹号，保留网址、代码和数字格式。",
+    "kind": "pipeline",
+    "commands": [{
+      "id": "punctuation",
+      "title": "预览中文标点建议",
+      "scopes": ["selection", "chapter"],
+      "steps": [{"module": "chinese-punctuation"}]
+    }]
+  },
+  {
+    "apiVersion": 1,
+    "id": "storyweave.word-frequency",
+    "name": "词频检查",
+    "version": "1.0.0",
+    "description": "统计指定词在选区或当前章中的出现次数，不修改正文。",
+    "kind": "pipeline",
+    "commands": [{
+      "id": "count",
+      "title": "统计指定词",
+      "scopes": ["selection", "chapter"],
+      "prompt": "要统计的词",
+      "steps": [{"module": "word-frequency"}]
+    }]
+  }
+]

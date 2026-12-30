@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import type { AppStateDto, Chapter, Note, PluginInfo, ProjectSummary, Scene, SearchHit, Snapshot, Vocab } from "../domain/types"
+import type { AppStateDto, Chapter, Note, ProjectSummary, Scene, SearchHit, Snapshot, Vocab } from "../domain/types"
 import { ApiError } from "./errors"
 import type { StoryRepository } from "./story"
 
@@ -50,7 +50,6 @@ export function createInvokeRepository(): StoryRepository {
     async appSetLeaveDraft(leaveDraft) {
       await call("app_set_leave_draft", { leaveDraft })
     },
-    pluginList: () => call<PluginInfo[]>("plugin_list"),
     vocabList: () => call<Vocab>("vocab_list"),
     vocabListForProject: (projectId) => call<Vocab>("vocab_list_for_project", { projectId }),
     vocabEnsure: (projectId, category, label) => call<Vocab>("vocab_ensure", { projectId, category, label }),

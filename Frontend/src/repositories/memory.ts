@@ -179,10 +179,6 @@ export function createMemoryRepository(): StoryRepository {
       file.recoverySkip = `${projectId}:${snapshotAt}`  // 设置恢复跳过令牌
       persist()
     },
-    async pluginList() {
-      // TODO 实现读取已注册的进程内插件，当前只返回示例插槽。
-      return [{ id: "sample", name: "示例插槽" }]  // 返回示例插槽，用于演示插件功能
-    },
     async vocabList() {
       return { ...DEFAULT_VOCAB }
     },

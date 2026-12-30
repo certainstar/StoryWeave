@@ -157,12 +157,6 @@ export interface AppStateDto {
   leaveDraft: LeaveDraft  // 离开页面时的草稿策略
 }
 
-/** 已注册插件的名称。 */
-export interface PluginInfo {
-  id: string  // 插件ID
-  name: string  // 插件名称
-}
-
 /** 下拉词表。 */
 export interface Vocab {
   characterStatus: string[]

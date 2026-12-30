@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "example.paragraph-prefix",
+  "name": "段首前缀",
+  "version": "1.0.0",
+  "description": "给每段开头加上自定义前缀，适合批注整理。",
+  "kind": "javascript",
+  "commands": [
+    {
+      "id": "prefix",
+      "title": "添加段首前缀",
+      "scopes": ["selection", "chapter"],
+      "prompt": "前缀"
+    }
+  ]
+}

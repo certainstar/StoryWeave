@@ -6,7 +6,6 @@ import type {
   GraphLayout,
   NodePos,
   Note,
-  PluginInfo,
   ProjectSummary,
   Relation,
   Scene,
@@ -52,12 +51,6 @@ export interface StoryRepository {
 
   /** 保存离开页面时的草稿策略。 */
   appSetLeaveDraft(leaveDraft: LeaveDraft): Promise<void>
-
-  /** 读取已注册的进程内插件，插件用于扩展应用功能。
-   * 
-   * @returns 已注册的进程内插件列表，包含插件 id 和名称。
-  */
-  pluginList(): Promise<PluginInfo[]>
 
   /** 读取全局预设词表。 */
   vocabList(): Promise<Vocab>

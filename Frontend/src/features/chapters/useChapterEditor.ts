@@ -32,6 +32,7 @@ export function useChapterEditor(options: Options) {
   const view = shallowRef<EditorView>()
   const total = ref(0)
   const selected = ref(0)
+  const documentRevision = ref(0)
   const { prefs, people, basis } = options
   const position = createEditorPosition(options.projectId, options.chapterId)
   const assist = createWritingAssist(options.pin, options.inspect)
@@ -71,6 +72,7 @@ export function useChapterEditor(options: Options) {
           position.extension, prose.of(proseInput(prefs)), assist.extension,
           EditorView.updateListener.of(update => {
             if (update.docChanged) {
+              documentRevision.value++
               total.value = update.state.field(wordCount)
               bridge.publish(update)
             }
@@ -116,7 +118,7 @@ export function useChapterEditor(options: Options) {
   onUnmounted(() => view.value?.destroy())
 
   return {
-    host, view, total, selected, preserve,
+    host, view, total, selected, preserve, documentRevision,
     closeAssist: () => !!view.value && assist.close(view.value),
   }
 }

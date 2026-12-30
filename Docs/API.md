@@ -158,14 +158,25 @@ interface ProjectSummary {
 | `app_set_theme` | `{ theme }` | `{ theme }` |
 | `app_set_leave_draft` | `{ leaveDraft }` | `{ leaveDraft }` |
 | `app_dismiss_recovery` | `{ projectId, snapshotAt }` | `{ dismissed: true }` |
-| `plugin_list` | 无 | `{ id: string, name: string }[]` |
 | `vocab_list` | 无 | `Vocab`，全局预设 |
 | `vocab_list_for_project` | `{ projectId }` | `Vocab`，预设与项目自定义合并 |
 | `vocab_ensure` | `{ projectId, category, label }` | `Vocab`，确保词条存在后返回最新列表 |
 
 `category` 使用 `character_status`、`relation_types`、`relation_spans`、`arc_kinds` 或 `chapter_status`，与返回对象的驼峰键不同。标签去除两端空白后应为 1–16 个字符。
 
-`recovery.needed` 为真时，界面询问是否恢复 `projectId` 的这份 `snapshotAt`。作者拒绝则调用 `app_dismiss_recovery`，同一份快照不再重复询问。`plugin_list` 只返回已经注册的进程内插件名称。
+`recovery.needed` 为真时，界面询问是否恢复 `projectId` 的这份 `snapshotAt`。作者拒绝则调用 `app_dismiss_recovery`，同一份快照不再重复询问。
+
+## 本地插件
+
+| 命令 | 参数 | 成功时 |
+| --- | --- | --- |
+| `plugin_list` | 无 | `PluginInfo[]` |
+| `plugin_import` | 不传参数时通过原生对话框选 `manifest.json`；传 `{ exampleId }` 时只安装随包示例，不覆盖已有插件 | 最新 `PluginInfo[]`，取消为 `null` |
+| `plugin_set_enabled` | `{ id, enabled }` | 最新 `PluginInfo[]` |
+| `plugin_remove` | `{ id }`，仅本地插件 | 最新 `PluginInfo[]` |
+| `plugin_run` | `{ projectId, chapterId, id, revision, commandId, scope, text, value }` | `{ kind: "replace" \| "report", text }`，不写入项目 |
+
+`PluginInfo` 包含 `{ manifest, official, enabled, revision }`，不含脚本内容。清单见[插件开发文档](Plugins.md)。桌面命令 `plugin_run` 仅执行 JavaScript；官方和纯 JSON 模块由前端直接运行。运行前核对窗口、章节、启用状态、命令及授权范围。`revision` 是安装与启用状态的版本标识，变更后旧预览不可应用。确认替换由编辑器提交可撤销事务。
 
 ## 项目
 

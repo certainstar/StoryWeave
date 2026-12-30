@@ -7,11 +7,12 @@ import AppIcon from "../../components/ui/AppIcon.vue"
 import ProjectModules from "../../components/ui/ProjectModules.vue"
 import { VIEWS, type ThemeId, type ViewId } from "../../domain/types"
 import { useFeedback } from "../../stores/feedback"
-import { slotText } from "../../plugins/host"
 import { useWorkspace } from "../../stores/workspace"
 import ProjectExport from "./ProjectExport.vue"
 import SettingsDataPanel from "./SettingsDataPanel.vue"
+import SettingsModel from "./SettingsModel.vue"
 import SettingsPageShell from "./SettingsPageShell.vue"
+import SettingsPlugins from "./SettingsPlugins.vue"
 import SettingsShortcutsPanel from "./SettingsShortcutsPanel.vue"
 import SettingsSnapshotPanel from "./SettingsSnapshotPanel.vue"
 import SettingsThemePicker from "./SettingsThemePicker.vue"
@@ -19,7 +20,6 @@ import SettingsThemePicker from "./SettingsThemePicker.vue"
 const store = useWorkspace()
 const router = useRouter()
 const feedback = useFeedback()
-const slots = slotText("settings")
 const recentVisible = ref<boolean>()
 let stop: UnlistenFn | undefined
 async function syncRecent(visible?: boolean) {
@@ -146,15 +146,8 @@ async function confirmDeleteProject() {
       <div v-show="active === 'shortcuts'" class="settings-panel-wrap">
         <SettingsShortcutsPanel />
       </div>
-      <article v-show="active === 'plugins'" class="card settings-panel settings-panel-wrap">
-        <h2>插件</h2>
-        <p v-for="plugin in store.plugins" :key="plugin.id">{{ plugin.name }}</p>
-        <p v-for="text in slots" :key="text">{{ text }}</p>
-      </article>
-      <article v-show="active === 'model'" class="card settings-panel settings-panel-wrap">
-        <h2>模型</h2>
-        <p>模型辅助不在当前版本里。这里没有可调用的模型，也不会发送正文。</p>
-      </article>
+      <div v-if="active === 'plugins'" class="settings-panel-wrap"><SettingsPlugins /></div>
+      <div v-if="active === 'model'" class="settings-panel-wrap"><SettingsModel /></div>
       <article v-show="active === 'danger' && store.project" class="card settings-panel settings-panel-wrap">
         <h2>危险操作</h2>
         <p>删除项目会移除本机上的项目文件和快照。</p>

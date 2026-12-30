@@ -61,6 +61,10 @@ pub fn run() {
             commands::app_set_leave_draft,
             commands::app_dismiss_recovery,
             commands::plugin_list,
+            commands::plugin_import,
+            commands::plugin_set_enabled,
+            commands::plugin_remove,
+            commands::plugin_run,
             commands::vocab_list,
             commands::vocab_list_for_project,
             commands::vocab_ensure,
@@ -143,7 +147,7 @@ pub fn run() {
 }
 
 #[test]
-fn project_windows_can_load_and_edit_studio_and_export_manuscripts() {
+fn project_windows_can_invoke_desktop_commands() {
     // generate_handler! 只注册命令。用桌面构建实际解析出的权限检查两个窗口入口。
     let mut context = desktop_context();
     let acl = context.runtime_authority_mut();
@@ -158,6 +162,11 @@ fn project_windows_can_load_and_edit_studio_and_export_manuscripts() {
         "backup_chapter",
         "backup_preview_close",
         "backup_restore",
+        "plugin_list",
+        "plugin_import",
+        "plugin_set_enabled",
+        "plugin_remove",
+        "plugin_run",
     ] {
         for label in ["main", "project-test"] {
             assert!(

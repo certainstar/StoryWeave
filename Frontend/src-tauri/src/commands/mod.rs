@@ -5,9 +5,11 @@
 use crate::db::{self, ArcInput, ChapterInput, CharacterInput, EventInput, NoteInput, RelationInput, SceneInput};
 use crate::error::{ApiError, CommandResult};
 use crate::models::*;
+use crate::plugins::{self, runtime::RunResult, PluginInfo, RunRequest};
 use crate::state::AppState;
 use std::collections::BTreeMap;
 use tauri::{ipc::{CommandArg, CommandItem, InvokeError}, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 /// 调用窗口由 Tauri 提供，不能由 JS 指定。普通项目命令只能访问本窗口认领的连接。
 pub struct WindowState<'a> {
@@ -87,12 +89,103 @@ pub fn app_dismiss_recovery(
     })())
 }
 
-/// 已注册的进程内插件。
-///
-/// 返回插件 id 和名称。
+/// 读取随应用发布和在本机安装的插件，以及最新的启用状态。
 #[tauri::command]
-pub fn plugin_list(state: State<'_, AppState>) -> CommandResult<Vec<crate::plugins::PluginInfo>> {
-    CommandResult::ok(state.plugins.list())
+pub fn plugin_list(state: State<'_, AppState>) -> CommandResult<Vec<PluginInfo>> {
+    CommandResult::from_result((|| {
+        let conn = state.app.lock().map_err(|_| ApiError::storage())?;
+        state.plugins.list(&conn)
+    })())
+}
+
+/// 安装随包示例，或通过本机对话框安装外部插件。取消返回 null。
+#[tauri::command]
+pub async fn plugin_import(
+    window: WebviewWindow,
+    example_id: Option<String>,
+) -> CommandResult<Option<Vec<PluginInfo>>> {
+    plugin_worker(move || {
+        if let Some(id) = example_id {
+            let state = window.state::<AppState>();
+            return plugins::import_example(&state, &id).map(Some);
+        }
+        let Some(file) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("选择插件清单 manifest.json")
+            .add_filter("插件清单", &["json"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file
+            .into_path()
+            .map_err(|_| ApiError::validation("PLUGIN_FILE", "请选择本机的 manifest.json。"))?;
+        let state = window.state::<AppState>();
+        plugins::import_file(&state, &path).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn plugin_set_enabled(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> CommandResult<Vec<PluginInfo>> {
+    CommandResult::from_result((|| {
+        let conn = state.app.lock().map_err(|_| ApiError::storage())?;
+        state.plugins.set_enabled(&conn, &id, enabled)
+    })())
+}
+
+#[tauri::command]
+pub fn plugin_remove(state: State<'_, AppState>, id: String) -> CommandResult<Vec<PluginInfo>> {
+    CommandResult::from_result((|| {
+        let conn = state.app.lock().map_err(|_| ApiError::storage())?;
+        state.plugins.remove(&conn, &id)
+    })())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+#[allow(clippy::too_many_arguments)] // IPC 参数保持为顶层字段。
+pub async fn plugin_run(
+    window: WebviewWindow,
+    project_id: String,
+    chapter_id: String,
+    id: String,
+    revision: String,
+    command_id: String,
+    scope: String,
+    text: String,
+    value: String,
+) -> CommandResult<RunResult> {
+    plugin_worker(move || {
+        let state = window.state::<AppState>();
+        let request = RunRequest {
+            project_id,
+            chapter_id,
+            id,
+            revision,
+            command_id,
+            scope,
+            text,
+            value,
+        };
+        plugins::run(&state, window.label(), request)
+    })
+    .await
+}
+
+async fn plugin_worker<T: serde::Serialize + Send + 'static>(
+    task: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> CommandResult<T> {
+    CommandResult::from_result(
+        tauri::async_runtime::spawn_blocking(task)
+            .await
+            .unwrap_or_else(|_| Err(ApiError::storage())),
+    )
 }
 
 /// 读取下拉词表。与写入校验使用同一份列表。

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { ChevronDown, ChevronLeft, ChevronRight, ListPlus, Pin, Search, SlidersHorizontal } from "lucide-vue-next"
+import { ChevronDown, ChevronLeft, ChevronRight, ListPlus, Pin, Puzzle, Search, SlidersHorizontal } from "lucide-vue-next"
 import AppIcon from "../../components/ui/AppIcon.vue"
 import { ageLabel, storyAge } from "../../domain/storyDate"
 import { useWorkspace } from "../../stores/workspace"
@@ -9,6 +9,7 @@ import EditorPicker from "./EditorPicker.vue"
 import { neighboringChapters, type ChapterLink } from "./chapterNavigation"
 import { insertOptions, insertText } from "./editorToolbar"
 import EditorRevision from "./EditorRevision.vue"
+import EditorPlugins from "./EditorPlugins.vue"
 import EditorSettings from "./EditorSettings.vue"
 import { useEditorPreferences } from "./editorPreferences"
 import { useChapterEditor, type RevisionMode } from "./useChapterEditor"
@@ -31,6 +32,7 @@ const prefs = useEditorPreferences()
 const shell = ref<HTMLElement>()
 const popover = ref<HTMLElement>()
 const panel = ref<"insert" | "settings" | "revise" | "directory">()
+const pluginsOpen = ref(false)
 const adjacent = computed(() => neighboringChapters(props.chapters, props.chapterId))
 const revision = ref<InstanceType<typeof EditorRevision>>()
 const mode = ref<RevisionMode>("find")
@@ -58,7 +60,7 @@ const people = computed(() => characters.value.map(person => ({
   personality: person.personality, goal: person.goal, background: person.background, birthDate: person.birthDate,
 })))
 const pinned = computed(() => people.value.find(person => person.id === pinnedId.value))
-const { host, view, total, selected, closeAssist } = useChapterEditor({
+const { host, view, total, selected, closeAssist, documentRevision } = useChapterEditor({
   projectId: store.project!.id,
   chapterId: props.chapterId,
   content: () => props.content,
@@ -89,6 +91,18 @@ function revise(next: RevisionMode) {
 function closePanel() {
   panel.value = undefined
   view.value?.focus()
+}
+
+function openPlugins() {
+  if (!view.value || props.switching || view.value.compositionStarted || view.value.state.readOnly) return
+  closeAssist()
+  panel.value = undefined
+  pluginsOpen.value = true
+}
+
+function closePlugins() {
+  pluginsOpen.value = false
+  void nextTick(() => view.value?.focus())
 }
 
 function navigate(id?: string) {
@@ -182,6 +196,8 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onDocKey))
         :aria-expanded="panel === group.id" :aria-label="group.label" @click="togglePanel(group.id)">
         <component :is="group.icon" :size="16" :stroke-width="1.8" /><span>{{ group.label }}</span>
       </button>
+      <button type="button" class="editor-command" :disabled="switching" aria-label="插件工具" aria-haspopup="dialog"
+        @click="openPlugins"><Puzzle :size="16" :stroke-width="1.8" /><span>插件工具</span></button>
       <button class="editor-command fullscreen-toggle" type="button" :aria-pressed="fullscreen"
         :aria-keyshortcuts="fullscreen ? 'Escape' : undefined"
         :aria-label="fullscreen ? '退出全屏' : '全屏编写'" @click="toggleFullscreen">
@@ -216,5 +232,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onDocKey))
     </div>
     <!-- 在 CodeMirror 默认的 Esc 取消选区前处理浮层和全屏，保留作者选区。 -->
     <div ref="host" class="editor" @keydown.capture="onDocKey"></div>
+    <EditorPlugins v-if="pluginsOpen && view" :view="view" :chapter-id="chapterId"
+      :revision="documentRevision" :switching="switching" @close="closePlugins" />
   </div>
 </template>

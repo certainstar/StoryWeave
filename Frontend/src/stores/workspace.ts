@@ -13,7 +13,6 @@ import type {
   Character,
   GraphLayout,
   Note,
-  PluginInfo,
   ProjectSummary,
   Recovery,
   Relation,
@@ -83,8 +82,6 @@ export const useWorkspace = defineStore("workspace", () => {
   const notes = ref<Note[]>([])
   /** 布局。 */
   const layout = ref<GraphLayout>(emptyLayout())
-  /** 插件列表。 */
-  const plugins = ref<PluginInfo[]>([])
   /** 快照列表。 */
   const snapshots = ref<Snapshot[]>([])
   const lastRestore = ref<{
@@ -292,7 +289,6 @@ export const useWorkspace = defineStore("workspace", () => {
     applyTheme(state.theme)
     recent.value = state.recent
     recovery.value = state.recovery
-    plugins.value = await repo.pluginList()
     vocab.value = mergeVocab(await repo.vocabList())
     leaveDraft.value = state.leaveDraft ?? "autosave"
   }
@@ -1190,7 +1186,6 @@ export const useWorkspace = defineStore("workspace", () => {
     scenes,
     notes,
     layout,
-    plugins,
     snapshots,
     lastRestore,
     selection,

@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
+use ulid::Ulid;
 
 pub(crate) mod preview;
 
@@ -23,6 +24,7 @@ pub struct RestoreResult {
 
 struct OpenProject {
     label: String,
+    claim_id: Ulid,
     conn: Mutex<Connection>,
     preview: Mutex<Option<preview::Reader>>,
 }
@@ -120,7 +122,8 @@ impl Projects {
 pub struct AppState {
     pub app: Mutex<Connection>,
     projects: RwLock<Projects>,
-    pub plugins: PluginHost,
+    /// 插件数据由宿主写入 app_data_dir 下的 app.sqlite，不写小说项目库。
+    pub(crate) plugins: PluginHost,
     pub data_dir: PathBuf,
 }
 
@@ -133,7 +136,7 @@ impl AppState {
         Self {
             app: Mutex::new(app),
             projects: RwLock::new(Projects::default()),
-            plugins: crate::plugins::install(),
+            plugins: PluginHost::default(),
             data_dir,
         }
     }
@@ -162,6 +165,7 @@ impl AppState {
             id.into(),
             OpenProject {
                 label: label.into(),
+                claim_id: Ulid::new(),
                 conn: Mutex::new(conn),
                 preview: Mutex::new(None),
             },
@@ -215,7 +219,7 @@ impl AppState {
         project_id: &str,
         f: impl FnOnce(&Connection) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
-        self.on_project(None, project_id, f)
+        self.on_project(None, project_id, |_, conn| f(conn))
     }
 
     /// 命令可用这个入口把鉴权与读写放在同一个临界区，防止期间发生窗口交接。
@@ -225,14 +229,44 @@ impl AppState {
         id: &str,
         f: impl FnOnce(&Connection) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
-        self.on_project(Some(label), id, f)
+        self.on_project(Some(label), id, |_, conn| f(conn))
+    }
+
+    /// 仅验证章节存在，不读取书稿。长任务结束时用原始归属 ID 排除窗口切出又切回的情况。
+    pub(crate) fn with_owned_chapter<T>(
+        &self,
+        label: &str,
+        project_id: &str,
+        chapter_id: &str,
+        expected: Option<Ulid>,
+        f: impl FnOnce(Ulid) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        self.on_project(Some(label), project_id, |project, conn| {
+            if expected.is_some_and(|id| id != project.claim_id) {
+                return Err(ApiError::validation(
+                    "PROJECT_CHANGED",
+                    "当前窗口已切换项目，请重新预览。",
+                ));
+            }
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM chapters WHERE id = ?1)",
+                    [chapter_id],
+                    |row| row.get(0),
+                )
+                .map_err(|_| ApiError::storage())?;
+            if !exists {
+                return Err(ApiError::not_found());
+            }
+            f(project.claim_id)
+        })
     }
 
     fn on_project<T>(
         &self,
         label: Option<&str>,
         id: &str,
-        f: impl FnOnce(&Connection) -> Result<T, ApiError>,
+        f: impl FnOnce(&OpenProject, &Connection) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
         let projects = self.projects.read().map_err(|_| ApiError::storage())?;
         if let Some(label) = label {
@@ -240,7 +274,7 @@ impl AppState {
         }
         let project = projects.open.get(id).ok_or_else(ApiError::not_found)?;
         let conn = project.conn.lock().map_err(|_| ApiError::storage())?;
-        f(&conn)
+        f(project, &conn)
     }
 
     /// 为项目做一份快照，并只保留最近 10 份。

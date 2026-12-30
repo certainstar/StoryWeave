@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "example.clean-spacing",
+  "name": "清理段落间距",
+  "version": "1.0.0",
+  "description": "保留一行段落间距，移除连续的多余空行。",
+  "kind": "pipeline",
+  "commands": [
+    {
+      "id": "clean",
+      "title": "收起多余空行",
+      "scopes": ["selection", "chapter"],
+      "steps": [{ "module": "collapse-blank-lines" }]
+    }
+  ]
+}
